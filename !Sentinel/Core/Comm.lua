@@ -55,7 +55,7 @@ local MAX_PAYLOAD = 64 * 1024
 local MAX_ERRORS_PER_MESSAGE = 50
 local MAX_MSG_LEN = 2000
 local MAX_BLOCK_LEN = 8000
-local MAX_COUNTER = 99999
+local MAX_COUNTER = ns.MAX_COUNTER
 local RECV_NOTICE_THROTTLE = 5
 local RECV_RATE_WINDOW = 60
 -- One full message of reports must fit inside the window, with room for a second.
@@ -110,16 +110,11 @@ local function sanitize(err)
 	copy.message = clip(err.message, MAX_MSG_LEN) or "<unreadable error>"
 	copy.stack = clip(err.stack, MAX_BLOCK_LEN)
 	-- Trim a dangling debuglocals line here too, so a sent report never ends mid-entry.
-	local locals = err.locals
-	local trim = ns.Format.TrimLocalsTail
-	if trim then
-		local truncated
-		locals, truncated = trim(locals)
-		if truncated and locals then
-			local marker = L["(locals truncated)"]
-			if #locals + #marker + 1 <= MAX_BLOCK_LEN then
-				locals = locals .. "\n" .. marker
-			end
+	local locals, truncated = ns.Format.TrimLocalsTail(err.locals)
+	if truncated then
+		local marker = L["(locals truncated)"]
+		if #locals + #marker + 1 <= MAX_BLOCK_LEN then
+			locals = locals .. "\n" .. marker
 		end
 	end
 	copy.locals = clip(locals, MAX_BLOCK_LEN)
@@ -333,10 +328,13 @@ local function acceptEntry(e, sender, session)
 	-- Rebuild from only the known fields so we never store attacker controlled
 	-- extras, and stamp with our own clock, not the sender's.
 	local counter = e.counter
-	if type(counter) ~= "number" or counter < 1 then
+	-- counter ~= counter catches NaN, which passes both range tests below.
+	if type(counter) ~= "number" or counter ~= counter or counter < 1 then
 		counter = 1
 	elseif counter > MAX_COUNTER then
 		counter = MAX_COUNTER
+	else
+		counter = floor(counter)
 	end
 	DB.Store({
 		message = msg,

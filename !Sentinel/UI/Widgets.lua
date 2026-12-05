@@ -84,7 +84,6 @@ function W.ApplyMawBorder(frame, r, g, b, a)
 	fill:SetPoint("TOPLEFT", 6, -6)
 	fill:SetPoint("BOTTOMRIGHT", -6, 6)
 	fill:SetColorTexture(r, g, b, a)
-	frame.SentinelFill = fill
 end
 
 -- Flat panel with the hairline tooltip edge.
@@ -146,9 +145,20 @@ local function sliceTexture(b, coords)
 	return t
 end
 
-function W.CreateButton(parent, text, width, height)
+-- Room for the bevel on each side of a label.
+local BUTTON_TEXT_PADDING = 24
+
+-- Labels run longer in some languages and some are longer than the width a layout
+-- planned for, so a button grows to fit its label instead of letting the text spill
+-- past its art. The width given at creation is the minimum.
+function W.SetButtonText(b, text)
+	b:SetText(text)
+	b:SetWidth(math.max(b.sentinelMinWidth, b:GetFontString():GetStringWidth() + BUTTON_TEXT_PADDING))
+end
+
+function W.CreateButton(parent, text, width)
 	local b = CreateFrame("Button", nil, parent)
-	b:SetSize(width, height or 22)
+	b:SetSize(width, 22)
 	b.Left = sliceTexture(b, BUTTON_LEFT)
 	b.Left:SetWidth(12)
 	b.Left:SetPoint("TOPLEFT")
@@ -172,7 +182,8 @@ function W.CreateButton(parent, text, width, height)
 	b:SetNormalFontObject("GameFontNormal")
 	b:SetHighlightFontObject("GameFontHighlight")
 	b:SetDisabledFontObject("GameFontDisable")
-	b:SetText(text)
+	b.sentinelMinWidth = width
+	W.SetButtonText(b, text)
 
 	b:SetScript("OnMouseDown", onButtonMouseDown)
 	b:SetScript("OnMouseUp", onButtonMouseUp)
@@ -186,7 +197,11 @@ end
 -----------------------------------------------------------------------
 -- Close button
 -----------------------------------------------------------------------
-function W.CreateCloseButton(parent, onClick)
+local function hideParent(self)
+	self:GetParent():Hide()
+end
+
+function W.CreateCloseButton(parent)
 	local b = CreateFrame("Button", nil, parent)
 	b:SetSize(24, 24)
 	local normal = b:CreateTexture(nil, "ARTWORK")
@@ -206,9 +221,7 @@ function W.CreateCloseButton(parent, onClick)
 	highlight:SetAllPoints()
 	highlight:SetBlendMode("ADD")
 	b:SetHighlightTexture(highlight)
-	b:SetScript("OnClick", onClick or function(self)
-		self:GetParent():Hide()
-	end)
+	b:SetScript("OnClick", hideParent)
 	return b
 end
 

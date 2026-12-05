@@ -1,3 +1,5 @@
+<img src=".github/logo.png" alt="Sentinel logo" width="96" align="right">
+
 # Sentinel
 
 [![Last Commit](https://img.shields.io/github/last-commit/Kkthnx-Wow/Sentinel)](https://github.com/Kkthnx-Wow/Sentinel/commits/main)

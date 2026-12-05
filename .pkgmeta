@@ -20,6 +20,9 @@ ignore:
     - README.md
     - CHANGELOG.md
     - LICENSE
+    # The drawn logo sources. The game only loads the converted TGAs. The path is from
+    # the repository root, the packager drops it before move-folders.
+    - !Sentinel/Media/*.png
 
 manual-changelog:
     filename: CHANGELOG.md

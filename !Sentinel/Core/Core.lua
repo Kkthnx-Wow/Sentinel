@@ -99,9 +99,7 @@ local function onSetItemRef(link)
 		ns.Print(L["That error is no longer stored."])
 	end
 end
-if SetItemRef then
-	hooksecurefunc("SetItemRef", onSetItemRef)
-end
+hooksecurefunc("SetItemRef", onSetItemRef)
 
 -----------------------------------------------------------------------
 -- Slash commands
@@ -185,9 +183,7 @@ SlashCmdList.SENTINEL = function(msg)
 			ns.Print(L["Taint log is not available on this client."])
 		else
 			local level = TaintLog.CycleLevel()
-			if UI.UpdateTaintLogButton then
-				UI.UpdateTaintLogButton()
-			end
+			UI.UpdateTaintLogButton()
 			ns.Print(TaintLog.GetStatusLine(level))
 		end
 	elseif msg == "test" then
@@ -220,9 +216,7 @@ ns.API.GetSessionId = DB.GetSessionId
 ns.API.Reset = function()
 	DB.Reset()
 	-- An external wipe must not leave an open window or badge showing errors that are gone.
-	if UI.UpdateMinimapCount then
-		UI.UpdateMinimapCount()
-	end
+	UI.UpdateMinimapCount()
 	if UI.IsShown() then
 		UI.Refresh()
 	end
@@ -261,12 +255,20 @@ function handlers.ADDON_LOADED(loadedAddon)
 		return
 	end
 	ns.Config.Initialize()
-	ns.State.initialized = true
 end
 
 function handlers.PLAYER_LOGIN()
-	if UI.UpdateMinimapCount then
-		UI.UpdateMinimapCount()
+	UI.UpdateMinimapCount()
+	-- Another error catcher loaded first and kept the error handler, so nothing reaches
+	-- Sentinel this session. Capture.lua already disabled it for the next load.
+	if ns.State.handlerBlocked then
+		local rivals = ns.State.rivalGrabbers
+		if rivals then
+			ns.Print(L["Another error catcher (%s) is handling errors this session. It is now disabled, /reload to let Sentinel catch them."]:format(table.concat(rivals, ", ")))
+		else
+			-- An addon Sentinel does not know replaced the handler, so nothing was disabled.
+			ns.Print(L["Another addon took over the error handler, so Sentinel is not catching errors this session."])
+		end
 	end
 	-- Catch-up for errors captured before the alert callback above was registered
 	-- (Sentinel's own load). Genuinely new only, not a deduped repeat from a prior session.

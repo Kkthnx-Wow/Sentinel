@@ -39,7 +39,8 @@ function ns.CapBlock(text)
 		return text
 	end
 	local cut = text:sub(1, MAX_BLOCK_BYTES)
-	local lastBreak = cut:match(".*()\n")
+	-- Anchored, so a cap with no line break costs one pass instead of one per byte.
+	local lastBreak = cut:match("^.*()\n")
 	if lastBreak and lastBreak > 1 then
 		cut = cut:sub(1, lastBreak - 1)
 	else
@@ -68,6 +69,17 @@ local function migrate(sv)
 	sv.version = CURRENT_SCHEMA
 end
 
+-- SavedVariables can be hand-edited or half-written. Returns a whole number for any
+-- finite numeric value, otherwise nil, so NaN and infinities never reach session
+-- comparisons, %d formats or chat link ids.
+local function toInteger(value)
+	value = tonumber(value)
+	if not value or value ~= value or value == math.huge or value == -math.huge then
+		return nil
+	end
+	return math.floor(value)
+end
+
 local sv
 do
 	if type(SentinelDB) ~= "table" then
@@ -77,13 +89,7 @@ do
 	if type(sv.errors) ~= "table" then
 		sv.errors = {}
 	end
-	-- SavedVariables can be hand-edited or half-written. NaN and infinities would
-	-- poison session comparisons for the rest of the install.
-	local session = tonumber(sv.session)
-	if not session or session ~= session or session == math.huge or session == -math.huge then
-		session = 0
-	end
-	sv.session = math.floor(session)
+	sv.session = toInteger(sv.session) or 0
 	if type(sv.config) ~= "table" then
 		sv.config = {}
 	end
@@ -112,23 +118,9 @@ do
 		-- refresh instead of just displaying odd data.
 		for i = 1, #errors do
 			local e = errors[i]
-			local counter = tonumber(e.counter)
-			if not counter or counter < 1 then
-				counter = 1
-			elseif counter > 99999 then
-				counter = 99999
-			end
-			e.counter = math.floor(counter)
-			local stamp = tonumber(e.time)
-			if stamp and (stamp ~= stamp or stamp == math.huge or stamp == -math.huge) then
-				stamp = nil
-			end
-			e.time = stamp
-			local rowSession = tonumber(e.session)
-			if not rowSession or rowSession ~= rowSession or rowSession == math.huge or rowSession == -math.huge then
-				rowSession = sv.session
-			end
-			e.session = math.floor(rowSession)
+			e.counter = math.min(math.max(toInteger(e.counter) or 1, 1), ns.MAX_COUNTER)
+			e.time = toInteger(e.time)
+			e.session = toInteger(e.session) or sv.session
 			-- Rows saved before the cap existed are held to it as well.
 			e.stack = ns.CapBlock(e.stack)
 			e.locals = ns.CapBlock(e.locals)
@@ -149,27 +141,19 @@ do
 	-- Chat links carry the id, so keep it a positive integer. A hand-edited
 	-- fractional or infinite id would otherwise poison maxId/nextErrorId (and %d).
 	local seenIds = {}
+	local maxId = 0
 	for i = 1, #errors do
 		local e = errors[i]
-		local id = tonumber(e.id)
-		if id and id == id and id ~= math.huge and id ~= -math.huge then
-			id = math.floor(id)
-		else
-			id = nil
-		end
+		local id = toInteger(e.id)
 		if id and (id < 1 or seenIds[id]) then
 			id = nil
 		end
 		e.id = id
 		if id then
 			seenIds[id] = true
-		end
-	end
-	local maxId = 0
-	for i = 1, #errors do
-		local id = errors[i].id
-		if id and id > maxId then
-			maxId = id
+			if id > maxId then
+				maxId = id
+			end
 		end
 	end
 	for i = 1, #errors do
@@ -179,10 +163,7 @@ do
 			e.id = maxId
 		end
 	end
-	if type(sv.nextErrorId) ~= "number" or sv.nextErrorId ~= sv.nextErrorId or sv.nextErrorId == math.huge then
-		sv.nextErrorId = maxId + 1
-	end
-	sv.nextErrorId = math.max(math.floor(sv.nextErrorId), maxId + 1)
+	sv.nextErrorId = math.max(toInteger(sv.nextErrorId) or 0, maxId + 1)
 
 	if type(SentinelCharDB) ~= "table" then
 		SentinelCharDB = {}
@@ -191,7 +172,6 @@ end
 
 DB.errors = sv.errors
 DB.config = sv.config
-DB.nextErrorId = sv.nextErrorId
 ns.State.sessionId = sv.session
 
 -----------------------------------------------------------------------
@@ -308,13 +288,9 @@ end
 
 function DB.Store(errorObject)
 	if type(errorObject.id) ~= "number" then
-		local nextId = DB.nextErrorId or 1
-		errorObject.id = nextId
-		DB.nextErrorId = nextId + 1
-		-- Mirror into the SavedVariables root so the counter persists.
-		if SentinelDB then
-			SentinelDB.nextErrorId = DB.nextErrorId
-		end
+		-- sv is the SavedVariables root for the whole session, so the counter persists.
+		errorObject.id = sv.nextErrorId
+		sv.nextErrorId = sv.nextErrorId + 1
 	end
 	local errors = DB.errors
 	errors[#errors + 1] = errorObject

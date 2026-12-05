@@ -46,7 +46,19 @@ function Support.newEnv()
 	_G.IsInInstance = function()
 		return false
 	end
-	_G.C_AddOns = { DisableAddOn = noop, GetAddOnMetadata = function() return "test" end }
+	env.loadedAddOns = {}
+	env.disabledAddOns = {}
+	_G.C_AddOns = {
+		DisableAddOn = function(name)
+			env.disabledAddOns[#env.disabledAddOns + 1] = name
+		end,
+		IsAddOnLoaded = function(name)
+			return env.loadedAddOns[name] == true
+		end,
+		GetAddOnMetadata = function()
+			return "test"
+		end,
+	}
 	_G.CreateFrame = newFrame
 	_G.UIParent = newFrame()
 	_G.EventRegistry = {
@@ -57,6 +69,9 @@ function Support.newEnv()
 	}
 	_G.seterrorhandler = function(fn)
 		env.handler = fn
+	end
+	_G.geterrorhandler = function()
+		return env.handler
 	end
 	_G.debugstack = function()
 		return "stack"
@@ -79,11 +94,11 @@ end
 -- (addonName, ns) to every file.
 function Support.load(ns, path)
 	local chunk = assert(loadfile(ADDON_DIR .. path))
-	return chunk("Sentinel", ns)
+	return chunk("!Sentinel", ns)
 end
 
 function Support.loadLib(path)
-	return assert(loadfile(ADDON_DIR .. "Libs/" .. path))("Sentinel", {})
+	return assert(loadfile(ADDON_DIR .. "Libs/" .. path))("!Sentinel", {})
 end
 
 -- Namespace, locales and database, the base every other module needs.

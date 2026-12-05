@@ -4,8 +4,8 @@
 -- dragging around the minimap, a rich tooltip, and the modern Addon Compartment.
 --
 -- Positioning uses the standard minimap-shape quadrant table and a half-width
--- radius, so the tracking ring sits on the orbit outside the minimap disc rather
--- than on top of it.
+-- radius, so the button sits on the orbit just outside the minimap disc rather than
+-- on top of it.
 
 local _, ns = ...
 local DB = ns.DB
@@ -27,14 +27,17 @@ local button
 local iconNormal = ns.ICON
 local iconAlert = ns.ICON_ALERT
 
--- Bundled art (see tools/gen_media.py). One disc-and-ring texture replaces the old
--- three minimap fileIDs, and a matching glow handles hover.
-local BUTTON_ART = ns.MEDIA .. "MinimapButton.tga"
-local BUTTON_GLOW = ns.MEDIA .. "MinimapButton-Highlight.tga"
+-- Tooltip label and muted text.
+local LABEL_R, LABEL_G, LABEL_B = ns.CHROME.label:GetRGB()
+local MUTED_R, MUTED_G, MUTED_B = ns.CHROME.muted:GetRGB()
+
+-- Game minimap button art, by file ID (see Build).
+local MINIMAP_RING = 136430 -- Interface\Minimap\MiniMap-TrackingBorder
+local MINIMAP_BACKING = 136467 -- Interface\Minimap\UI-Minimap-Background
 
 local BUTTON_RADIUS = 5 -- extra pixels past the minimap edge
 
-local LDB = LibStub and LibStub("LibDataBroker-1.1", true)
+local LDB = LibStub("LibDataBroker-1.1")
 local dataObject
 
 -----------------------------------------------------------------------
@@ -58,7 +61,7 @@ local minimapShapes = {
 }
 
 local function getSavedAngle()
-	local angle = SentinelCharDB and SentinelCharDB.minimapAngle
+	local angle = SentinelCharDB.minimapAngle
 	if type(angle) ~= "number" then
 		return 204
 	end
@@ -111,6 +114,7 @@ end
 -----------------------------------------------------------------------
 -- Last applied label, so a burst of repeats doesn't re-set the same texture and text.
 local appliedText
+local appliedIcon
 
 local function updateCount()
 	local count = DB.SessionCount()
@@ -122,7 +126,15 @@ local function updateCount()
 	local icon = count > 0 and iconAlert or iconNormal
 	if button then
 		button.count:SetText(countText)
-		button.icon:SetTexture(icon)
+		if icon ~= appliedIcon then
+			appliedIcon = icon
+			button.icon:SetTexture(icon)
+			-- Fade the alert icon in once when the first error lands, the way a combo point
+			-- fills. Later errors only change the number.
+			if icon == iconAlert then
+				button.fill:Restart()
+			end
+		end
 	end
 	if dataObject then
 		dataObject.text = countText
@@ -134,6 +146,9 @@ ns.UI.UpdateMinimapCount = updateCount
 -----------------------------------------------------------------------
 -- Tooltip
 -----------------------------------------------------------------------
+-- Newest session errors listed in the tooltip before it summarises the rest.
+local TOOLTIP_MAX_ROWS = 8
+
 local function onTooltip(self)
 	-- Skip in instance combat, where tooltip APIs can trip secret or taint noise.
 	if InCombatLockdown() then
@@ -143,15 +158,25 @@ local function onTooltip(self)
 		end
 	end
 	GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-	GameTooltip:AddLine(ns.DISPLAY_NAME, ns.SYNTAX.counter:GetRGB())
+	GameTooltip:AddLine(ns.DISPLAY_NAME, ns.CHROME.accent:GetRGB())
 	local errs = DB.GetBySession(DB.GetSessionId())
 	local n = #errs
 	if n == 0 then
-		GameTooltip:AddLine(L["No errors caught, your UI is clean."], 0.6, 0.6, 0.6, true)
+		-- "Clean" would be wrong while older sessions still hold errors the window shows.
+		local stored = DB.Count()
+		if stored == 0 then
+			GameTooltip:AddLine(L["No errors caught, your UI is clean."], MUTED_R, MUTED_G, MUTED_B, true)
+		else
+			GameTooltip:AddLine(L["No errors this session. %d stored under All bugs."]:format(stored), MUTED_R, MUTED_G, MUTED_B, true)
+		end
 	else
-		for i = n, math.max(1, n - 7), -1 do
+		local shown = math.min(n, TOOLTIP_MAX_ROWS)
+		for i = n, n - shown + 1, -1 do
 			local e = errs[i]
-			GameTooltip:AddLine(("%dx %s"):format(e.counter or 1, ns.Format.ShortMessage(e)), 0.8, 0.8, 0.8, true)
+			GameTooltip:AddLine(("%dx %s"):format(e.counter or 1, ns.Format.ShortMessage(e)), LABEL_R, LABEL_G, LABEL_B, true)
+		end
+		if n > shown then
+			GameTooltip:AddLine(L["...and %d more."]:format(n - shown), MUTED_R, MUTED_G, MUTED_B)
 		end
 	end
 	if DB.config.capturePaused then
@@ -162,10 +187,10 @@ local function onTooltip(self)
 		GameTooltip:AddLine(L["Capture paused: too many errors per second (automatic)."], 1, 0.5, 0.25, true)
 	end
 	GameTooltip:AddLine(" ")
-	GameTooltip:AddLine(L["Left-click: open the error window"], ns.SYNTAX.path:GetRGB())
-	GameTooltip:AddLine(L["Right-click: open settings"], ns.SYNTAX.path:GetRGB())
-	GameTooltip:AddLine(L["Shift-click: reload the UI"], ns.SYNTAX.path:GetRGB())
-	GameTooltip:AddLine(L["Alt-click: wipe all errors"], ns.SYNTAX.path:GetRGB())
+	GameTooltip:AddLine(L["Left-click: open the error window"], LABEL_R, LABEL_G, LABEL_B)
+	GameTooltip:AddLine(L["Right-click: open settings"], LABEL_R, LABEL_G, LABEL_B)
+	GameTooltip:AddLine(L["Shift-click: reload the UI"], LABEL_R, LABEL_G, LABEL_B)
+	GameTooltip:AddLine(L["Alt-click: wipe all errors"], LABEL_R, LABEL_G, LABEL_B)
 	GameTooltip:Show()
 end
 
@@ -183,40 +208,69 @@ local function handleClick(buttonName)
 		UI.Toggle()
 	end
 end
-ns.UI.HandleCompartmentClick = function(_, buttonName)
-	handleClick(buttonName)
-end
 
 -----------------------------------------------------------------------
 -- Build
 -----------------------------------------------------------------------
 local function Build()
 	button = CreateFrame("Button", "SentinelMinimapButton", Minimap)
-	button:SetSize(31, 31)
+	-- The game's own minimap button frame, laid out as its map tracking button is: a
+	-- dark backing, the icon, and the tracking ring over both. These stay the game's own
+	-- files, not bundled copies: minimap button collectors recognise the ring and backing
+	-- by these file IDs and strip them, and a copy under the addon's folder is treated as
+	-- icon art and stretched over the logo. Hover uses the logo's own glow.
+	button:SetSize(32, 32)
 	button:SetFrameStrata("MEDIUM")
-	if button.SetFixedFrameStrata then
-		button:SetFixedFrameStrata(true)
-	end
+	button:SetFixedFrameStrata(true)
 	button:SetFrameLevel(8)
-	if button.SetFixedFrameLevel then
-		button:SetFixedFrameLevel(true)
-	end
+	button:SetFixedFrameLevel(true)
 	button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 	button:RegisterForDrag("LeftButton")
-	button:SetMovable(true)
-	button:SetHighlightTexture(BUTTON_GLOW, "ADD")
 
-	local art = button:CreateTexture(nil, "BACKGROUND")
-	art:SetTexture(BUTTON_ART)
-	art:SetAllPoints(button)
+	local backing = button:CreateTexture(nil, "BACKGROUND")
+	backing:SetTexture(MINIMAP_BACKING)
+	backing:SetSize(25, 25)
+	backing:SetPoint("TOPLEFT", 3, -4)
 
 	button.icon = button:CreateTexture(nil, "ARTWORK")
-	button.icon:SetSize(18, 18)
-	button.icon:SetPoint("CENTER", button, "CENTER")
+	button.icon:SetSize(20, 20)
+	button.icon:SetPoint("TOPLEFT", 7, -6)
 
-	button.count = button:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmall")
-	button.count:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -2, 2)
-	button.count:SetTextColor(1, 0.3, 0.3)
+	-- The HIGHLIGHT layer shows only while the mouse is over the button. The glow is an
+	-- outline traced around the bug, so additive blending lights the edges and leaves
+	-- the body its own colour.
+	local hover = button:CreateTexture(nil, "HIGHLIGHT")
+	hover:SetTexture(ns.ICON_HOVER)
+	hover:SetAllPoints(button.icon)
+	hover:SetBlendMode("ADD")
+	hover:SetAlpha(0.8)
+
+	local ring = button:CreateTexture(nil, "OVERLAY")
+	ring:SetTexture(MINIMAP_RING)
+	ring:SetSize(54, 54)
+	ring:SetPoint("TOPLEFT")
+
+	-- Quick half fade, a short hold, then the rest: about half a second in all.
+	button.fill = button.icon:CreateAnimationGroup()
+	button.fill:SetToFinalAlpha(true)
+	local half = button.fill:CreateAnimation("Alpha")
+	half:SetFromAlpha(0)
+	half:SetToAlpha(0.5)
+	half:SetDuration(0.1)
+	half:SetOrder(1)
+	local full = button.fill:CreateAnimation("Alpha")
+	full:SetFromAlpha(0.5)
+	full:SetToAlpha(1)
+	full:SetStartDelay(0.17)
+	full:SetDuration(0.27)
+	full:SetOrder(2)
+
+	-- Above the ring, so the number is never drawn under it.
+	button.count = button:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmall", 1)
+	button.count:SetPoint("BOTTOMRIGHT", button.icon, "BOTTOMRIGHT", 2, -1)
+	-- The icon turns red whenever this count shows, so a red number would vanish into
+	-- it. White with the font's outline reads on the icon and the ring.
+	button.count:SetTextColor(1, 1, 1)
 
 	-- A drag release also fires OnClick on the same mouse-up, which would toggle the
 	-- window every time the button is repositioned. dragging suppresses that one click.
@@ -252,17 +306,11 @@ local function Build()
 		button:Hide()
 	end
 
-	-- Edit Mode / UI scale can resize the minimap after login.
-	if hooksecurefunc and not button._sentinelMinimapHooked then
-		button._sentinelMinimapHooked = true
-		hooksecurefunc(Minimap, "SetSize", updatePosition)
-		if Minimap.SetWidth then
-			hooksecurefunc(Minimap, "SetWidth", updatePosition)
-		end
-		if Minimap.SetHeight then
-			hooksecurefunc(Minimap, "SetHeight", updatePosition)
-		end
-	end
+	-- Edit Mode / UI scale can resize the minimap after login. Build runs once, so
+	-- these hooks are installed once.
+	hooksecurefunc(Minimap, "SetSize", updatePosition)
+	hooksecurefunc(Minimap, "SetWidth", updatePosition)
+	hooksecurefunc(Minimap, "SetHeight", updatePosition)
 end
 
 function ns.UI.SetMinimapShown(shown)
@@ -276,9 +324,6 @@ end
 -- LibDataBroker data source
 -----------------------------------------------------------------------
 local function registerBroker()
-	if not LDB then
-		return
-	end
 	dataObject = LDB:NewDataObject(ns.DISPLAY_NAME, {
 		type = "data source",
 		label = ns.DISPLAY_NAME,

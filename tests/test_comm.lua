@@ -165,4 +165,15 @@ T.case("received data keeps only the known fields and our own clock", function()
 	eq(e.source, "Peer-Realm", "source")
 end)
 
+T.case("a NaN or fractional counter from a peer is made whole", function()
+	local ns, _, _, serializer = freshComm()
+	ns.Comm._onComm(PREFIX, serializer:Serialize({ v = 1, errors = { { message = "nan", counter = 0 / 0 }, { message = "half", counter = 2.5 } } }), "WHISPER", "Peer-Realm")
+	local byMessage = {}
+	for _, e in ipairs(ns.DB.GetReceived({})) do
+		byMessage[e.message] = e.counter
+	end
+	eq(byMessage.nan, 1, "NaN becomes 1")
+	eq(byMessage.half, 2, "fraction rounds down")
+end)
+
 T.finish()

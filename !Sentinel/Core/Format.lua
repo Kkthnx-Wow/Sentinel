@@ -13,6 +13,7 @@ local L = ns.L
 -- Bare-name upvalue alias (optimization section 3). Skips the string metatable
 -- __index lookup that c:byte() does on every matched byte.
 local strbyte = string.byte
+local math_max = math.max
 
 -- Escape non-printable bytes so a stray control character in an error message,
 -- stack, or locals dump can't corrupt FontString or EditBox rendering, or worse,
@@ -86,8 +87,15 @@ local function TrimLocalsTail(s)
 	if type(s) ~= "string" or s == "" then
 		return s, false
 	end
-	local lastLine = s:match("([^\n]*)$")
-	if not lastLine or lastLine == "" then
+	-- Anchored so the scan is linear: an unanchored search retries from every byte of a
+	-- capped one-line dump. A dump with no line break is left whole, since trimming it
+	-- would drop every local, not just a dangling tail.
+	local lastBreak = s:match("^.*()\n")
+	if not lastBreak then
+		return s, false
+	end
+	local lastLine = s:sub(lastBreak + 1)
+	if lastLine == "" then
 		return s, false
 	end
 	if lastLine:find("=", 1, true)
@@ -119,6 +127,7 @@ local C_HDR = S.header
 local C_CNT = S.counter
 local C_NIL = S.nilValue
 local C_KEY = S.keyword
+local C_ADDON = S.addon
 
 local function paint(text, color)
 	if text == nil or text == "" then
@@ -160,17 +169,34 @@ end
 -- colour codes, captured locals can contain other escape sequences, most notably the
 -- Battle.net name token |K...|k and inline textures |T...|t. Fed raw into an EditBox,
 -- an unresolved escape makes it render blank, so Copy looked broken on exactly the
--- errors whose coloured detail pane rendered fine. escapePipes doubles every pipe
--- that isn't part of a colour or hyperlink escape, so |K becomes ||K and renders as
--- literal text, then stripColorCodes removes the colour opens and closes. This
--- mirrors what FormatError does for the pane.
+-- errors whose coloured detail pane rendered fine. Links keep only their visible text
+-- and colour codes are removed. Every pipe left after that is literal text, so all of
+-- them are doubled: |K, a stray |c and "a || b" then show exactly as captured.
 local function plainify(s)
-	return stripColorCodes(escapePipes(s))
+	s = s:gsub("|H.-|h(.-)|h", "%1")
+	s = stripColorCodes(s)
+	return (s:gsub("|", "||"))
 end
 
 -- Drop the "Interface/AddOns/" boilerplate that every addon path carries. The user
 -- already knows it's an addon, and it just eats horizontal space.
+local ADDON_PREFIX = "interface/addons/"
+
+-- Lua shortens a long source name to "..." plus its tail, and the cut can land
+-- anywhere inside the prefix ("...ns/Blizzard_X", "...e/AddOns/Blizzard_X"). Whatever
+-- follows the prefix is never cut, so drop the marker and the fragment together.
+local function dropCutPrefix(tail)
+	for k = #ADDON_PREFIX, 2, -1 do
+		if tail:sub(1, k):lower():gsub("\\", "/") == ADDON_PREFIX:sub(-k) then
+			return tail:sub(k + 1)
+		end
+	end
+end
+
 local function stripAddonPath(s)
+	s = s:gsub("%.%.%.([^%s<>%[%]]*)", function(tail)
+		return dropCutPrefix(tail)
+	end)
 	s = s:gsub("[%.I][%.n][%.t][%.e][%.r]face[\\/]", "")
 	s = s:gsub("%.?%.?%.?[\\/]?AddOns[\\/]", "")
 	return s
@@ -181,15 +207,23 @@ end
 -- locals var colour so the culprit pops, then switch straight back to the message
 -- colour with a fresh |c (not |r) to preserve the headline's single-reset chaining.
 -- Apply this only after escapePipes, so our injected colour codes survive.
+-- A quoted name after "tainted by " or "AddOn " is an addon, not a variable, so it
+-- takes the addon gold used for owners everywhere else.
 local function highlightMessageVars(message)
-	return (message:gsub("'([%w_]+)'", C_VAR.code .. "'%1'" .. C_MSG.code))
+	return (message:gsub("()'([%w_%-%.!]+)'", function(at, name)
+		local before = message:sub(math_max(1, at - 11), at - 1)
+		local isAddon = before == "tainted by " or before:sub(-6) == "AddOn "
+		return (isAddon and C_ADDON or C_VAR).code .. "'" .. name .. "'" .. C_MSG.code
+	end))
 end
 
 local function formatHeadline(count, msg)
 	-- Most Lua errors begin "path:line: message". Parse that shape so the headline
 	-- can keep an IDE-like path/line/message hierarchy despite WoW's non-nesting
 	-- color reset behavior. Synthetic warnings fall back to a clean white message.
-	local path, line, message = msg:match("^(.+):(%d+):%s+(.*)$")
+	-- The path is the shortest prefix, so a rethrown "a.lua:5: b.lua:10: x" keeps a.lua
+	-- as the path, the same split ShortMessage uses.
+	local path, line, message = msg:match("^([^\n]-):(%d+):%s+(.*)$")
 	local countText = paint((count or 1) .. "x", C_CNT)
 	if not path then
 		return countText .. " " .. paint(highlightMessageVars(escapePipes(msg)), C_MSG)
@@ -202,13 +236,13 @@ local function formatHeadline(count, msg)
 		owner, rest = path:match("^([^/\\]+)([/\\].*)$")
 	end
 	local pathText = owner and (open(owner, S.addon) .. open(rest, C_PATH)) or open(path, C_PATH)
-	return countText .. " " .. pathText .. open(":", C_PUNCT) .. open(line, C_LINE) .. open(": ", C_PUNCT) .. open(highlightMessageVars(escapePipes(message)), C_MSG) .. R
+	return countText .. " " .. pathText .. open(":", C_PUNCT) .. open(line, C_LINE) .. open(": ", C_PUNCT) .. open(highlightMessageVars(escapePipes(stripAddonPath(message))), C_MSG) .. R
 end
 
 -- Single-line colouring for list rows, where a message stands in for a stack line.
 local function colorStack(ret)
 	ret = stripAddonPath(ret)
-	ret = ret:gsub("|([^chHr])", "||%1"):gsub("|$", "||") -- escape stray pipes
+	ret = escapePipes(ret)
 	ret = ret:gsub("<(.-)>", C_PUNCT.code .. "<%1>" .. R) -- <...>
 	ret = ret:gsub("%[(.-)%]", C_PUNCT.code .. "[%1]" .. R) -- [...]
 	ret = ret:gsub("([\"`'])(.-)([\"`'])", C_STR.code .. "%1%2%3" .. R) -- quotes
@@ -224,7 +258,6 @@ end
 -- Frames from an addon show its folder in gold and stay bright. Game (Blizzard_*),
 -- C and tail-call frames are dimmed, so the frames worth reading stand out.
 -----------------------------------------------------------------------
-local C_ADDON = S.addon
 local C_DIM = S.dim
 local C_FUNC = S.funcName
 
@@ -378,7 +411,8 @@ local function paintValue(value)
 	if value == "true" or value == "false" then
 		return C_KEY.code .. value .. R
 	end
-	if value:match("^%-?[%d%.]+[eE]?[%-+]?%d*$") then
+	-- debuglocals prints infinities as "Infinite" and NaN in the C runtime's spelling.
+	if value:match("^%-?[%d%.]+[eE]?[%-+]?%d*$") or value:match("^%-?Infinite$") or value:match("^%-?[nN]a[nN]") then
 		return C_NUM.code .. value .. R
 	end
 	if value:find("^<secret") then
@@ -475,11 +509,13 @@ function Format.ShortMessage(err)
 		return "<unreadable error>"
 	end
 	msg = EscapeDecimalNonPrintables(msg)
-	local firstLine = msg:match("^[^\n]*") or msg
+	-- Stripped first, so a shortened "...ns/Blizzard_X" path and a rethrown inner path
+	-- read the same as a full one.
+	local firstLine = stripAddonPath(msg:match("^[^\n]*") or msg)
 	local culprit = Format.GetCulprit(err)
 	if not culprit then
 		-- Game-only errors blame nobody, but their folder still reads better than a path.
-		local gameOwner = firstLine:match("AddOns[/\\](Blizzard_[^/\\]+)[/\\]")
+		local gameOwner = firstLine:match("^(Blizzard_[^/\\]+)[/\\]")
 		local text = gameOwner and firstLine:match("^.-:%d+:%s+(.+)$")
 		if text then
 			return C_DIM.code .. gameOwner .. R .. "  " .. C_MSG.code .. escapePipes(clipShort(text, SHORT_MAX - #gameOwner)) .. R
@@ -509,7 +545,7 @@ function Format.FormatError(err)
 	end
 
 	msg = EscapeDecimalNonPrintables(msg)
-	local stack = (err.stack and type(err.stack) == "string") and EscapeDecimalNonPrintables(err.stack) or ""
+	local stack = type(err.stack) == "string" and EscapeDecimalNonPrintables(err.stack) or ""
 
 	local body = formatHeadline(err.counter or 1, msg)
 	local culprit = Format.GetCulprit(err)
@@ -522,7 +558,7 @@ function Format.FormatError(err)
 
 	if capturedInsideHandler(err) then
 		body = body .. "\n\n" .. paint("Locals:", C_HDR) .. "\n" .. paint(L["Not shown. An older Sentinel build read these from its own handler, not from the error."], C_DIM)
-	elseif err.locals and type(err.locals) == "string" and err.locals ~= "" then
+	elseif type(err.locals) == "string" and err.locals ~= "" then
 		local locals, truncated = TrimLocalsTail(EscapeDecimalNonPrintables(err.locals))
 		if locals ~= "" then
 			body = body .. "\n\n" .. paint("Locals:", C_HDR) .. "\n" .. colorLocalsText(locals)
@@ -551,10 +587,10 @@ function Format.PlainError(err)
 		parts[#parts + 1] = L["AddOn"] .. ": " .. plainify(culprit)
 	end
 
-	if err.stack and type(err.stack) == "string" and err.stack ~= "" then
+	if type(err.stack) == "string" and err.stack ~= "" then
 		parts[#parts + 1] = plainify(EscapeDecimalNonPrintables(err.stack))
 	end
-	if err.locals and type(err.locals) == "string" and err.locals ~= "" and not capturedInsideHandler(err) then
+	if type(err.locals) == "string" and err.locals ~= "" and not capturedInsideHandler(err) then
 		local locals, truncated = TrimLocalsTail(EscapeDecimalNonPrintables(err.locals))
 		if locals ~= "" then
 			local block = "Locals:\n" .. plainify(normalizeLocals(locals))

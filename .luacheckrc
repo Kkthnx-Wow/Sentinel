@@ -23,7 +23,6 @@ globals = {
 
 read_globals = {
 	"C_ChatInfo",
-	"GetAddOnMetadata",
 	"ItemRefTooltip",
 	"SEARCH",
 	"SetItemRef",
@@ -33,7 +32,6 @@ read_globals = {
 	"C_AddOns",
 	"C_StringUtil",
 	"C_Timer",
-	"CreateColorFromHexString",
 	"CreateFrame",
 	"CreateSettingsButtonInitializer",
 	"EventRegistry",
@@ -42,6 +40,7 @@ read_globals = {
 	"GetBuildInfo",
 	"GetCVar",
 	"GetCallstackHeight",
+	"geterrorhandler",
 	"GetCursorPosition",
 	"GetErrorCallstackHeight",
 	"GetTime",
@@ -62,6 +61,7 @@ read_globals = {
 	"Settings",
 	"SettingsPanel",
 	"StaticPopup_Show",
+	"StaticPopup_StandardEditBoxOnEscapePressed",
 	"UIParent",
 	"WOW_PROJECT_ID",
 	"WOW_PROJECT_MAINLINE",

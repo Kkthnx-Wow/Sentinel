@@ -13,8 +13,9 @@ local L = setmetatable({}, {
 ns.L = L
 
 -- enUS (default)
-L["Sentinel"] = "Sentinel"
 L["No errors caught, your UI is clean."] = "No errors caught, your UI is clean."
+L["No errors this session. %d stored under All bugs."] = "No errors this session. %d stored under All bugs."
+L["...and %d more."] = "...and %d more."
 L["No errors match your search."] = "No errors match your search."
 L["All bugs"] = "All bugs"
 L["This session"] = "This session"
@@ -48,7 +49,6 @@ L["Exports every error in the current tab at once. Opens a text box, select all 
 L["Send the selected error to another Sentinel user. Unavailable inside instances."] = "Send the selected error to another Sentinel user. Unavailable inside instances."
 L["Send every error from this session to another Sentinel user. Unavailable inside instances."] = "Send every error from this session to another Sentinel user. Unavailable inside instances."
 L["Shortcut: Shift-click Send also sends the whole session."] = "Shortcut: Shift-click Send also sends the whole session."
-L["Shift-click Send to whisper every error from this session instead."] = "Shift-click Send to whisper every error from this session instead."
 L["Send all errors from this session (%d) to a player."] = "Send all errors from this session (%d) to a player."
 L["Sent %d errors to %s."] = "Sent %d errors to %s."
 L["Sending %d of %d session errors (message size limit)."] = "Sending %d of %d session errors (message size limit)."
@@ -68,9 +68,9 @@ L["Click to view full details."] = "Click to view full details."
 L["A new error was caught. Type /sentinel to view it."] = "A new error was caught. Type /sentinel to view it."
 L["A new error was caught: %s"] = "A new error was caught: %s"
 L["That error is no longer stored."] = "That error is no longer stored."
+L["Another error catcher (%s) is handling errors this session. It is now disabled, /reload to let Sentinel catch them."] = "Another error catcher (%s) is handling errors this session. It is now disabled, /reload to let Sentinel catch them."
+L["Another addon took over the error handler, so Sentinel is not catching errors this session."] = "Another addon took over the error handler, so Sentinel is not catching errors this session."
 L["Capture paused: too many errors per second. Fix or disable the failing addon."] = "Capture paused: too many errors per second. Fix or disable the failing addon."
-L["[%s] AddOn '%s' tried to call the protected function '%s'."] = "[%s] AddOn '%s' tried to call the protected function '%s'."
-L["Macro tried to call the protected function '%s'."] = "Macro tried to call the protected function '%s'."
 
 -- Sharing
 L["Select the text below, then press Ctrl-C to copy."] = "Select the text below, then press Ctrl-C to copy."

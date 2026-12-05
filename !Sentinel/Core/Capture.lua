@@ -24,11 +24,15 @@ local MAX_PER_SEC = ns.ERRORS_PER_SEC_BEFORE_THROTTLE
 -- Only one addon can own the error handler at a time. Older error grabbers
 -- install their own and then blank out seterrorhandler, which would quietly
 -- swallow ours, so we disable the known ones. This takes effect on the next reload.
+-- The ones already running this session are remembered so login can say why
+-- nothing is being caught until then.
 -----------------------------------------------------------------------
-if C_AddOns and C_AddOns.DisableAddOn then
-	for _, name in ipairs({ "!BugGrabber", "!BaudErrorFrame", "!Swatter", "!ImprovedErrorFrame" }) do
-		-- DisableAddOn throws on a name it doesn't recognize, so wrap it in pcall.
-		pcall(C_AddOns.DisableAddOn, name)
+local OTHER_GRABBERS = { "!BugGrabber", "!BaudErrorFrame", "!Swatter", "!ImprovedErrorFrame" }
+for _, name in ipairs(OTHER_GRABBERS) do
+	-- DisableAddOn throws on a name it doesn't recognize, so wrap it in pcall.
+	if pcall(C_AddOns.DisableAddOn, name) and C_AddOns.IsAddOnLoaded(name) then
+		State.rivalGrabbers = State.rivalGrabbers or {}
+		State.rivalGrabbers[#State.rivalGrabbers + 1] = name
 	end
 end
 
@@ -114,9 +118,10 @@ end
 -- that merely mentioned our path (the /sen test error and real Sentinel UI bugs).
 local processing = false
 
--- Highest counter we let a single error reach. Deduped repeats bump this, and a
--- long-lived spammy error would otherwise grow it without bound.
-local MAX_COUNTER = 99999
+-- True while subscribers are being notified (see the end of captureError).
+local dispatching = false
+
+local MAX_COUNTER = ns.MAX_COUNTER
 
 local capBlock = ns.CapBlock
 
@@ -255,19 +260,22 @@ local function captureError(errorMessage, isSimple)
 	end
 
 	if isNew then
-		ns.State.hadNewErrorThisLoad = true
+		State.hadNewErrorThisLoad = true
 	end
 
 	-- Notify displays (window and minimap) without coupling to them. isNew lets the
 	-- alert handler in Core.lua sound and announce only for genuinely new errors.
 	--
-	-- pcall: a subscriber that throws would otherwise re-enter this handler, capture its
-	-- own fault, dispatch again, and loop. A failed dispatch becomes one visible chat
-	-- line instead of an unbreakable cycle inside the error handler.
-	local dispatched, dispatchError = pcall(EventRegistry.TriggerEvent, EventRegistry, "Sentinel.ErrorCaptured", errorObject, isNew)
-	if not dispatched then
-		print(ns.COLORS.chat .. ns.DISPLAY_NAME .. ":|r", dispatchError)
+	-- EventRegistry runs each subscriber through securecallfunction, which hands a
+	-- subscriber's fault straight back to this handler instead of raising it here. That
+	-- fault is still stored above, but it must not dispatch again, or a broken display
+	-- would re-enter itself until flood protection tripped.
+	if dispatching then
+		return
 	end
+	dispatching = true
+	EventRegistry:TriggerEvent("Sentinel.ErrorCaptured", errorObject, isNew)
+	dispatching = false
 end
 
 -----------------------------------------------------------------------
@@ -287,16 +295,22 @@ do
 			return
 		end
 		local name = addonName or "<name>"
-		-- Only report each offender once, since these can fire continuously.
-		if not badAddons[name] then
+		local func = addonFunc or "<func>"
+		-- Report each addon and function pair once, since these can fire every frame and
+		-- would otherwise drain the flood budget meant for real Lua errors. Keying on the
+		-- pair keeps a second, different blocked call from the same addon visible.
+		local key = name .. "\0" .. func
+		if not badAddons[key] then
 			-- Bound the map so a long session of unique offenders can't grow forever.
 			if badAddonCount >= MAX_BAD_ADDONS then
 				wipe(badAddons)
 				badAddonCount = 0
 			end
-			badAddons[name] = true
+			badAddons[key] = true
 			badAddonCount = badAddonCount + 1
-			captureError(L["[%s] AddOn '%s' tried to call the protected function '%s'."]:format(event, name, addonFunc or "<func>"), true)
+			-- Stored in English like every Lua error, so the culprit parser in Format.lua
+			-- and the dedupe key work the same on every client language.
+			captureError(("[%s] AddOn '%s' tried to call the protected function '%s'."):format(event, name, func), true)
 		end
 	end
 	events.ADDON_ACTION_BLOCKED = events.ADDON_ACTION_FORBIDDEN
@@ -306,7 +320,7 @@ function events.MACRO_ACTION_FORBIDDEN(_, addonFunc)
 	if not DB.config.captureTaint then
 		return
 	end
-	captureError(L["Macro tried to call the protected function '%s'."]:format(addonFunc or "<func>"), true)
+	captureError(("Macro tried to call the protected function '%s'."):format(addonFunc or "<func>"), true)
 end
 events.MACRO_ACTION_BLOCKED = events.MACRO_ACTION_FORBIDDEN
 
@@ -337,28 +351,16 @@ do
 	frame:RegisterEvent("MACRO_ACTION_FORBIDDEN")
 	frame:RegisterEvent("LUA_WARNING")
 
-	-- Stop other addons from quietly hijacking our capture frame.
-	local function noop() end
-	frame.RegisterEvent = noop
-	frame.UnregisterEvent = noop
-	frame.SetScript = noop
-
-	-- Stop the default UI from spamming the blue blocked-action popups, since we now
-	-- own that information inside the window instead.
-	if UIParent then
-		UIParent:UnregisterEvent("ADDON_ACTION_FORBIDDEN")
-		UIParent:UnregisterEvent("ADDON_ACTION_BLOCKED")
-		UIParent:UnregisterEvent("MACRO_ACTION_FORBIDDEN")
-		UIParent:UnregisterEvent("MACRO_ACTION_BLOCKED")
-	end
-	-- On 12.1 and later the UIParent ADDON_ACTION events moved to GameEvent. Wrap
-	-- these in pcall so a missing or renamed internal event can't break the install.
+	-- Stop the default UI from showing the blocked-action popup and tooltip, since the
+	-- window now holds that information. Both target clients route these through
+	-- Blizzard_Game's GameEvent handlers (UIParent no longer registers them), and
+	-- UnregisterInternalEvent ignores an event it never registered. The pcall covers
+	-- a future client that renames or removes the helper.
 	local GameEvent = _G.GameEvent
 	if GameEvent and GameEvent.UnregisterInternalEvent then
-		pcall(GameEvent.UnregisterInternalEvent, "ADDON_ACTION_BLOCKED")
-		pcall(GameEvent.UnregisterInternalEvent, "ADDON_ACTION_FORBIDDEN")
-		pcall(GameEvent.UnregisterInternalEvent, "MACRO_ACTION_BLOCKED")
-		pcall(GameEvent.UnregisterInternalEvent, "MACRO_ACTION_FORBIDDEN")
+		for _, event in ipairs({ "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN", "MACRO_ACTION_BLOCKED", "MACRO_ACTION_FORBIDDEN" }) do
+			pcall(GameEvent.UnregisterInternalEvent, event)
+		end
 	end
 	if ScriptErrorsFrame then
 		ScriptErrorsFrame:UnregisterEvent("LUA_WARNING")
@@ -368,6 +370,8 @@ end
 -----------------------------------------------------------------------
 -- Install our handler and prevent anyone else from replacing it.
 -----------------------------------------------------------------------
-local nativeSetErrorHandler = seterrorhandler
-nativeSetErrorHandler(captureError)
+seterrorhandler(captureError)
+-- A grabber that loaded first may already have blanked seterrorhandler, leaving the
+-- call above as a silent no-op. Core.lua reports that at login.
+State.handlerBlocked = geterrorhandler() ~= captureError
 _G.seterrorhandler = function() end

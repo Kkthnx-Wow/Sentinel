@@ -144,4 +144,60 @@ T.case("oversized stack and locals are capped on whole lines", function()
 	assert(#e.locals <= 8004, "locals capped: " .. #e.locals)
 end)
 
+T.case("a subscriber fault is stored once and never re-dispatched", function()
+	local ns, env = freshCapture()
+	-- securecallfunction hands a subscriber's error straight back to the error handler.
+	local dispatches = 0
+	_G.EventRegistry.TriggerEvent = function()
+		dispatches = dispatches + 1
+		env.handler("Interface/AddOns/Sentinel/UI/MainFrame.lua:1: subscriber broke")
+	end
+	env.handler("first")
+	eq(dispatches, 1, "dispatched once")
+	eq(ns.DB.Count(), 2, "both errors stored")
+	eq(ns.State.paused, false, "flood protection not tripped")
+	env.clock = env.clock + 1
+	env.handler("second")
+	eq(dispatches, 2, "later errors still dispatch")
+end)
+
+T.case("each blocked function from one addon is reported, repeats are not", function()
+	local env = T.newEnv()
+	local onEvent
+	_G.CreateFrame = function()
+		return setmetatable({
+			SetScript = function(_, _, fn)
+				onEvent = fn
+			end,
+		}, { __index = function() return function() end end })
+	end
+	local ns = {}
+	T.loadBase(ns)
+	T.load(ns, "Core/Capture.lua")
+	onEvent(nil, "ADDON_ACTION_BLOCKED", "Foo", "CastSpellByName()")
+	env.clock = env.clock + 1
+	onEvent(nil, "ADDON_ACTION_BLOCKED", "Foo", "CastSpellByName()")
+	onEvent(nil, "ADDON_ACTION_BLOCKED", "Foo", "TargetUnit()")
+	eq(ns.DB.Count(), 2, "one row per addon and function")
+end)
+
+T.case("a grabber that owns the handler is disabled and reported", function()
+	local env = T.newEnv()
+	env.loadedAddOns["!BugGrabber"] = true
+	-- The grabber loaded first and blanked seterrorhandler.
+	_G.seterrorhandler = function() end
+	local ns = {}
+	T.loadBase(ns)
+	T.load(ns, "Core/Capture.lua")
+	eq(ns.State.handlerBlocked, true, "handler blocked")
+	eq(ns.State.rivalGrabbers[1], "!BugGrabber", "rival named")
+	eq(env.disabledAddOns[1], "!BugGrabber", "disabled for next load")
+end)
+
+T.case("a clean install owns the handler and names no rival", function()
+	local ns = freshCapture()
+	eq(ns.State.handlerBlocked, false, "handler owned")
+	eq(ns.State.rivalGrabbers, nil, "no rivals")
+end)
+
 T.finish()

@@ -43,6 +43,11 @@ local searchDebounceTimer
 -- Precompute the row label format once (constant colour code + format spec) so the
 -- per-row path in RefreshRows never rebuilds it (optimization guide section 3).
 local ROW_FORMAT = ns.SYNTAX.counter.code .. "%dx|r %s"
+-- Rows received from another player carry an orange mark, the same orange as "Sent by".
+local RECEIVED_MARK = ns.CHROME.received.code .. "*|r "
+-- Tooltip label and muted text.
+local LABEL_R, LABEL_G, LABEL_B = ns.CHROME.label:GetRGB()
+local MUTED_R, MUTED_G, MUTED_B = ns.CHROME.muted:GetRGB()
 
 -- Window-scoped widgets (filled in by Build()).
 local window, listScroll, listChild, detailScroll, detailChild, detailText, countText, searchBox, listEmpty
@@ -75,11 +80,9 @@ local state = {
 -- textures, then desaturate/tint them the same way the close button looked good:
 -- grey button art, white text, original bevel/border.
 -----------------------------------------------------------------------
--- Target button colour: #2596be = rgb(37,150,190) -> 0.145 / 0.588 / 0.745.
--- These are vertex tints multiplied over the desaturated (grey) native art, so the
--- base values are boosted (~1.6x rest, ~2x hover) to land on the swatch on screen.
--- The engine clamps each channel at 1.0.
-local BUTTON_REST_R, BUTTON_REST_G, BUTTON_REST_B = 0, 0.74, 1
+-- Vertex tints multiplied over the desaturated (grey) native art. Rest is the brand
+-- accent, hover and active push past it toward cyan. The engine clamps each channel at 1.0.
+local BUTTON_REST_R, BUTTON_REST_G, BUTTON_REST_B = ns.CHROME.accent:GetRGB()
 local BUTTON_HOVER_R, BUTTON_HOVER_G, BUTTON_HOVER_B = 0.29, 1.0, 1.0
 local BUTTON_ACTIVE_R, BUTTON_ACTIVE_G, BUTTON_ACTIVE_B = 0.29, 1.0, 1.0
 
@@ -116,31 +119,16 @@ local function onButtonLeave(b)
 	applyButtonColors(b)
 end
 
+-- Every texture a button draws (the three slices, its state textures and highlight) is
+-- one of its regions, so the region list alone covers them, each exactly once.
 local function collectButtonTextures(b)
 	local textures = {}
-	local n = 0
-	local function add(texture)
-		if texture and texture.SetDesaturated then
-			n = n + 1
-			textures[n] = texture
-		end
-	end
-
-	add(b.GetNormalTexture and b:GetNormalTexture())
-	add(b.GetPushedTexture and b:GetPushedTexture())
-	add(b.GetHighlightTexture and b:GetHighlightTexture())
-	add(b.GetDisabledTexture and b:GetDisabledTexture())
-	add(b.Left)
-	add(b.Middle)
-	add(b.Right)
-
 	local regions = { b:GetRegions() }
 	for i = 1, #regions do
-		if regions[i] and regions[i].GetObjectType and regions[i]:GetObjectType() == "Texture" then
-			add(regions[i])
+		if regions[i]:GetObjectType() == "Texture" then
+			textures[#textures + 1] = regions[i]
 		end
 	end
-
 	b.sentinelButtonTextures = textures
 end
 
@@ -172,7 +160,7 @@ local function setButtonTooltip(b, title, body)
 			return
 		end
 		GameTooltip:SetOwner(self, "ANCHOR_TOP")
-		GameTooltip:AddLine(title, 0, 0.749, 1)
+		GameTooltip:AddLine(title, ns.CHROME.accent:GetRGB())
 		if body then
 			GameTooltip:AddLine(body, 1, 1, 1, true)
 		end
@@ -277,7 +265,7 @@ local function updateDetail()
 	if err then
 		text = Format.FormatError(err)
 	else
-		text = "|cff808080" .. L["Select an error on the left to see its full stack trace and locals here."] .. "|r"
+		text = ns.CHROME.muted.code .. L["Select an error on the left to see its full stack trace and locals here."] .. "|r"
 	end
 	detailText:SetText(text)
 	-- Resize the scroll child height so the scrollbar reflects the full formatted
@@ -333,23 +321,23 @@ local function onRowEnter(row)
 		return
 	end
 	GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
-	GameTooltip:AddLine(ns.DISPLAY_NAME, 0, 0.749, 1)
+	GameTooltip:AddLine(ns.DISPLAY_NAME, ns.CHROME.accent:GetRGB())
 	GameTooltip:AddLine(Format.MessageLine(err), 1, 1, 1, true)
 	GameTooltip:AddLine(" ")
 	local culprit = Format.GetCulprit(err)
 	if culprit then
-		GameTooltip:AddDoubleLine(L["AddOn"], culprit, 0.8, 0.8, 0.8, ns.SYNTAX.addon:GetRGB())
+		GameTooltip:AddDoubleLine(L["AddOn"], culprit, LABEL_R, LABEL_G, LABEL_B, ns.SYNTAX.addon:GetRGB())
 	end
-	GameTooltip:AddDoubleLine(L["Occurrences"], tostring(err.counter or 1), 0.8, 0.8, 0.8, 1, 1, 1)
+	GameTooltip:AddDoubleLine(L["Occurrences"], tostring(err.counter or 1), LABEL_R, LABEL_G, LABEL_B, 1, 1, 1)
 	if err.time then
-		GameTooltip:AddDoubleLine(L["Last seen"], date("%Y-%m-%d %H:%M:%S", err.time), 0.8, 0.8, 0.8, 1, 1, 1)
+		GameTooltip:AddDoubleLine(L["Last seen"], date("%Y-%m-%d %H:%M:%S", err.time), LABEL_R, LABEL_G, LABEL_B, 1, 1, 1)
 	end
-	GameTooltip:AddDoubleLine(L["Session"], tostring(err.session or "?"), 0.8, 0.8, 0.8, 1, 1, 1)
+	GameTooltip:AddDoubleLine(L["Session"], tostring(err.session or "?"), LABEL_R, LABEL_G, LABEL_B, 1, 1, 1)
 	if err.source then
-		GameTooltip:AddDoubleLine(L["Sent by"], tostring(err.source), 0.8, 0.8, 0.8, 1, 0.5, 0)
+		GameTooltip:AddDoubleLine(L["Sent by"], tostring(err.source), LABEL_R, LABEL_G, LABEL_B, ns.CHROME.received:GetRGB())
 	end
 	GameTooltip:AddLine(" ")
-	GameTooltip:AddLine(L["Click to view full details."], 0.5, 0.5, 0.5)
+	GameTooltip:AddLine(L["Click to view full details."], MUTED_R, MUTED_G, MUTED_B)
 	GameTooltip:Show()
 end
 
@@ -362,13 +350,13 @@ local function createRow(slot)
 	hl:SetAllPoints()
 	Widgets.SetTexture(hl, "groupfinder-button-highlight")
 	hl:SetDesaturated(true)
-	hl:SetVertexColor(ns.SYNTAX.counter:GetRGB())
+	hl:SetVertexColor(ns.CHROME.accent:GetRGB())
 	hl:SetBlendMode("ADD")
 
 	row.sel = row:CreateTexture(nil, "BACKGROUND")
 	row.sel:SetAllPoints()
 	-- A solid tint keeps the selection readable next to the hover glow.
-	row.sel:SetColorTexture(0, 0.749, 1, 0.22)
+	row.sel:SetColorTexture(BUTTON_REST_R, BUTTON_REST_G, BUTTON_REST_B, 0.22)
 	row.sel:Hide()
 
 	row.text = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
@@ -429,7 +417,7 @@ local function layoutRows()
 			row.shownCount = count
 			local label = Format.ShortMessage(err)
 			if err.source then
-				label = "|cffff8800*|r " .. label
+				label = RECEIVED_MARK .. label
 			end
 			row.text:SetText(ROW_FORMAT:format(count, label))
 		end
@@ -472,7 +460,7 @@ function UI.RefreshRows()
 	local n = #state.list
 	listChild:SetHeight(math.max(n * ROW_HEIGHT, 1))
 	layoutRows()
-	countText:SetText((ns.SYNTAX.counter.code .. "%d|r"):format(n))
+	countText:SetText((ns.CHROME.accent.code .. "%d|r"):format(n))
 	if listEmpty then
 		-- An empty search result is not a clean UI, so do not claim it is.
 		if state.tab == "search" then
@@ -609,7 +597,8 @@ end
 
 local function showExport(text)
 	if not exportFrame then
-		exportFrame = CreateFrame("Frame", nil, UIParent)
+		exportFrame = CreateFrame("Frame", "SentinelExportFrame", UIParent)
+		tinsert(UISpecialFrames, "SentinelExportFrame") -- closes on Escape
 		exportFrame:SetSize(560, 380)
 		exportFrame:SetPoint("CENTER")
 		exportFrame:SetFrameStrata("FULLSCREEN_DIALOG")
@@ -630,7 +619,7 @@ local function showExport(text)
 		hint:SetPoint("BOTTOMLEFT", title, "BOTTOMRIGHT", 5, 0)
 		-- This is the only instruction for copying the report, so keep it readable. The
 		-- decorative version tag on the main window can stay muted.
-		hint:SetTextColor(0.55, 0.55, 0.58)
+		hint:SetTextColor(LABEL_R, LABEL_G, LABEL_B)
 		hint:SetText(L["Select the text below, then press Ctrl-C to copy."])
 
 		local close = Widgets.CreateCloseButton(exportFrame)
@@ -652,7 +641,10 @@ local function showExport(text)
 		edit:SetWidth(500)
 		edit:SetTextColor(0.85, 0.85, 0.85)
 		edit:SetAutoFocus(false)
-		edit:SetScript("OnEscapePressed", edit.ClearFocus)
+		-- The box holds focus while open, so Escape has to close the frame from here.
+		edit:SetScript("OnEscapePressed", function()
+			exportFrame:Hide()
+		end)
 		scroll:SetScrollChild(edit)
 		exportFrame.edit = edit
 		-- An export can be 200 KB of text. Drop it once the box closes instead of
@@ -670,19 +662,10 @@ end
 -----------------------------------------------------------------------
 -- Send dialog
 -----------------------------------------------------------------------
-local function getStaticPopupEditBox(popup)
-	if popup.GetEditBox then
-		return popup:GetEditBox()
-	end
-	return popup.EditBox or popup.editBox
-end
-
 local function performWipe()
 	DB.Reset()
 	state.selected = nil
-	if UI.UpdateMinimapCount then
-		UI.UpdateMinimapCount()
-	end
+	UI.UpdateMinimapCount()
 	UI.Refresh()
 	ns.Print(L["All stored errors have been wiped."])
 end
@@ -712,6 +695,20 @@ StaticPopupDialogs["SENTINEL_CONFIRM_WIPE"] = {
 	preferredIndex = 3,
 }
 
+-- The name box holds focus, so the dialog's own Enter and Escape handling never sees
+-- those keys. The popup edit box only acts on them through these two callbacks.
+local function sendOnEnter(editBox)
+	editBox:GetParent():GetButton1():Click()
+end
+
+local function clearAndFocusName(self)
+	local editBox = self:GetEditBox()
+	editBox:SetText("")
+	editBox:SetFocus()
+end
+
+-- The error to send travels as the popup's data, so picking another row while the
+-- popup is open cannot change what goes out.
 StaticPopupDialogs["SENTINEL_SEND"] = {
 	text = L["Send the currently selected error to a player."],
 	button1 = L["Send"],
@@ -721,17 +718,12 @@ StaticPopupDialogs["SENTINEL_SEND"] = {
 	whileDead = true,
 	hideOnEscape = true,
 	enterClicksFirstButton = true,
-	OnAccept = function(self)
-		local editBox = getStaticPopupEditBox(self)
-		local name = editBox and editBox:GetText() or ""
-		Comm.SendError(name, state.selected)
+	OnAccept = function(self, errorObject)
+		Comm.SendError(self:GetEditBox():GetText(), errorObject)
 	end,
-	OnShow = function(self)
-		local editBox = getStaticPopupEditBox(self)
-		if editBox then
-			editBox:SetText("")
-		end
-	end,
+	OnShow = clearAndFocusName,
+	EditBoxOnEnterPressed = sendOnEnter,
+	EditBoxOnEscapePressed = StaticPopup_StandardEditBoxOnEscapePressed,
 	preferredIndex = 3,
 }
 
@@ -745,17 +737,11 @@ StaticPopupDialogs["SENTINEL_SEND_SESSION"] = {
 	hideOnEscape = true,
 	enterClicksFirstButton = true,
 	OnAccept = function(self)
-		local editBox = getStaticPopupEditBox(self)
-		local name = editBox and editBox:GetText() or ""
-		Comm.SendSession(name, self.sessionId)
+		Comm.SendSession(self:GetEditBox():GetText())
 	end,
-	OnShow = function(self)
-		self.sessionId = DB.GetSessionId()
-		local editBox = getStaticPopupEditBox(self)
-		if editBox then
-			editBox:SetText("")
-		end
-	end,
+	OnShow = clearAndFocusName,
+	EditBoxOnEnterPressed = sendOnEnter,
+	EditBoxOnEscapePressed = StaticPopup_StandardEditBoxOnEscapePressed,
 	preferredIndex = 3,
 }
 
@@ -787,9 +773,28 @@ function makePane(parent)
 	return Widgets.CreatePane(parent, ns.THEME.pane, ns.THEME.paneBorder)
 end
 
+-- Long translations widen buttons and tabs to fit their labels. Each entry is one row:
+-- the frames in it plus its fixed margins and gaps. The window grows until every row
+-- fits, so a left group never runs into the right one. English fits the default width.
+local WINDOW_MIN_WIDTH = 900
+local fitRows = {}
+
+local function fitWindowWidth()
+	local need = WINDOW_MIN_WIDTH
+	for _, row in ipairs(fitRows) do
+		local width = row.fixed
+		for _, frame in ipairs(row) do
+			width = width + frame:GetWidth()
+		end
+		need = math.max(need, width)
+	end
+	window:SetWidth(floor(need + 0.5))
+end
+
 local function updateTaintLogButton()
 	if taintBtn then
-		taintBtn:SetText(TaintLog.GetButtonLabel())
+		Widgets.SetButtonText(taintBtn, TaintLog.GetButtonLabel())
+		fitWindowWidth()
 	end
 end
 ns.UI.UpdateTaintLogButton = updateTaintLogButton
@@ -827,7 +832,7 @@ end
 
 local function Build()
 	window = CreateFrame("Frame", "SentinelFrame", UIParent)
-	window:SetSize(900, 500)
+	window:SetSize(WINDOW_MIN_WIDTH, 500)
 	window:SetPoint("CENTER")
 	window:SetFrameStrata("DIALOG")
 	window:SetToplevel(true)
@@ -849,14 +854,14 @@ local function Build()
 	-- (#3F3F46) was under 2:1 against the #121212 fill and read as blank.
 	local version = window:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
 	version:SetPoint("BOTTOMLEFT", title, "BOTTOMRIGHT", 5, 0)
-	version:SetTextColor(0.55, 0.55, 0.58)
+	version:SetTextColor(MUTED_R, MUTED_G, MUTED_B)
 	version:SetText("v" .. ns.VERSION)
 
 	-- A muted vertical rule separates the count from the version, so "v1.6.0 3"
 	-- no longer reads as one four-part version string. A texture is used instead of a
 	-- glyph so it renders regardless of the client font.
 	local countDivider = window:CreateTexture(nil, "ARTWORK")
-	countDivider:SetColorTexture(63 / 255, 63 / 255, 70 / 255, 1)
+	countDivider:SetColorTexture(unpack(ns.THEME.paneBorder))
 	countDivider:SetSize(1, 12)
 	countDivider:SetPoint("LEFT", version, "RIGHT", 8, 0)
 
@@ -912,6 +917,10 @@ local function Build()
 		local text = self:GetText()
 		if text and text ~= "" and not text:find("^%s*$") then
 			state.searchText = text
+			-- Remember where the search started, so clearing it goes back there.
+			if state.tab ~= "search" then
+				state.tabBeforeSearch = state.tab
+			end
 			state.tab = "search"
 			state.selected = nil
 			for _, b in pairs(tabButtons) do
@@ -921,7 +930,7 @@ local function Build()
 			resetListScroll()
 			scheduleSearchRefresh()
 		elseif state.tab == "search" then
-			selectTab("session")
+			selectTab(state.tabBeforeSearch or "session")
 		end
 	end)
 
@@ -1007,24 +1016,22 @@ local function Build()
 	end, L["Exports every error in the current tab at once. Opens a text box, select all and press Ctrl-C."])
 	exportBtn:SetPoint("LEFT", copyBtn, "RIGHT", 6, 0)
 
-	if Comm.IsAvailable() then
-		local sendBtn = makeActionButton(window, L["Send"], 90, function()
-			if IsShiftKeyDown() then
-				-- Power-user shortcut. The primary path is the Send session button.
-				UI.PromptSendSession()
-			elseif state.selected then
-				StaticPopup_Show("SENTINEL_SEND")
-			else
-				ns.Print(L["Nothing selected to send."])
-			end
-		end, L["Send the selected error to another Sentinel user. Unavailable inside instances."]
-			.. "\n\n"
-			.. L["Shortcut: Shift-click Send also sends the whole session."])
-		sendBtn:SetPoint("LEFT", exportBtn, "RIGHT", 6, 0)
+	local sendBtn = makeActionButton(window, L["Send"], 90, function()
+		if IsShiftKeyDown() then
+			-- Power-user shortcut. The primary path is the Send session button.
+			UI.PromptSendSession()
+		elseif state.selected then
+			StaticPopup_Show("SENTINEL_SEND", nil, nil, state.selected)
+		else
+			ns.Print(L["Nothing selected to send."])
+		end
+	end, L["Send the selected error to another Sentinel user. Unavailable inside instances."]
+		.. "\n\n"
+		.. L["Shortcut: Shift-click Send also sends the whole session."])
+	sendBtn:SetPoint("LEFT", exportBtn, "RIGHT", 6, 0)
 
-		local sessionBtn = makeActionButton(window, L["Send session"], 100, UI.PromptSendSession, L["Send every error from this session to another Sentinel user. Unavailable inside instances."])
-		sessionBtn:SetPoint("LEFT", sendBtn, "RIGHT", 6, 0)
-	end
+	local sessionBtn = makeActionButton(window, L["Send session"], 100, UI.PromptSendSession, L["Send every error from this session to another Sentinel user. Unavailable inside instances."])
+	sessionBtn:SetPoint("LEFT", sendBtn, "RIGHT", 6, 0)
 
 	local reloadBtn = makeActionButton(window, L["Reload UI"], 100, function()
 		ReloadUI()
@@ -1042,12 +1049,20 @@ local function Build()
 			ns.Print(L["Nothing selected to delete."])
 			return
 		end
-		if DB.RemoveObject(selected) then
-			state.selected = nil
-			UI.Refresh()
-			if UI.UpdateMinimapCount then
-				UI.UpdateMinimapCount()
+		-- Keep the reader's place: select the row that sits below the deleted one in the
+		-- newest-first list, or the one above it when the last row goes.
+		local list = state.list
+		local neighbor
+		for i = 1, #list do
+			if list[i] == selected then
+				neighbor = list[i - 1] or list[i + 1]
+				break
 			end
+		end
+		if DB.RemoveObject(selected) then
+			state.selected = neighbor
+			UI.Refresh()
+			UI.UpdateMinimapCount()
 			ns.Print(L["Deleted selected error."])
 		end
 	end, L["Permanently delete only the selected error."])
@@ -1061,6 +1076,17 @@ local function Build()
 		end, TaintLog.GetTooltip())
 		taintBtn:SetPoint("RIGHT", deleteBtn, "LEFT", -6, 0)
 	end
+
+	-- Fixed parts of each row: outer margins, the gaps between frames, and at least 16 px
+	-- between the left and right groups.
+	fitRows[1] = { tabAll, tabSession, tabPrev, tabRecv, sessionNav, searchBox, fixed = 14 + 4 * 3 + 8 + 16 + 16 }
+	local bottom = { copyBtn, exportBtn, sendBtn, sessionBtn, deleteBtn, clearBtn, reloadBtn, fixed = 16 + 6 * 3 + 16 + 6 * 2 + 16 }
+	if taintBtn then
+		bottom[#bottom + 1] = taintBtn
+		bottom.fixed = bottom.fixed + 6
+	end
+	fitRows[2] = bottom
+	fitWindowWidth()
 
 	window:SetScript("OnShow", function()
 		-- Chat-link open, jump straight to that error (session tab when possible).
@@ -1078,9 +1104,7 @@ local function Build()
 				state.viewSession = pending.session
 			end
 			state.tab = tab
-			if tab ~= "search" then
-				searchBox:SetText("")
-			end
+			searchBox:SetText("")
 			for _, b in pairs(tabButtons) do
 				b.isActive = (b.tab == tab)
 				applyButtonColors(b)
@@ -1109,6 +1133,10 @@ local function Build()
 	-- auto-hide sets combatHiding first so its own Hide() stays exempt.
 	window:SetScript("OnHide", function()
 		clearSearchCache()
+		-- The export box belongs to the window, so it never outlives it.
+		if exportFrame then
+			exportFrame:Hide()
+		end
 		if combatHiding then
 			return
 		end

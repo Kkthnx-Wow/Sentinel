@@ -104,6 +104,9 @@ end
 function widgetMethods.SetSize(self, w, h)
 	self.width, self.height = w, h
 end
+function widgetMethods.GetWidth(self)
+	return self.width or 0
+end
 function widgetMethods.SetText(self, text)
 	self.text = text
 	self.setTextCalls = self.setTextCalls + 1
@@ -134,10 +137,16 @@ function widgetMethods.CreateTexture(self)
 	return newWidget("Texture", nil, self)
 end
 function widgetMethods.GetFontString(self)
-	return newWidget("FontString", nil, self)
+	-- Mirrors the button's label, so measured widths follow the text.
+	local fs = newWidget("FontString", nil, self)
+	fs.text = self.text
+	return fs
 end
 function widgetMethods.GetFont()
 	return "Fonts\\test.ttf", 12, ""
+end
+function widgetMethods.GetStringWidth(self)
+	return #(self.text or "") * 7
 end
 function widgetMethods.GetStringHeight(self)
 	return self.stringHeight or 100
@@ -202,6 +211,8 @@ local function freshUI()
 	T.load(ns, "Core/MediaData.lua")
 	T.load(ns, "UI/Widgets.lua")
 	T.load(ns, "UI/MainFrame.lua")
+	-- MinimapButton.lua is not loaded here, so stand in for its badge refresh.
+	ns.UI.UpdateMinimapCount = function() end
 	return ns, env
 end
 
@@ -493,6 +504,56 @@ T.case("search matches an addon named only in the stack and debounces through on
 	eq(visibleMessages(), "attempt to index a nil value", "stack text is searched, case-insensitively")
 end)
 
+T.case("deleting an error selects its neighbor instead of jumping to the newest", function()
+	local ns = freshUI()
+	storeErrors(ns, 5)
+	ns.UI.Open()
+	local target = ns.DB.GetAll()[3]
+	for _, row in ipairs(visibleRows()) do
+		if row.errorObject == target then
+			row.scripts.OnClick(row)
+		end
+	end
+	local delete = buttonWithText("Delete")
+	delete.scripts.OnClick(delete)
+	eq(ns.DB.Count(), 4, "deleted")
+	local selected
+	for _, row in ipairs(visibleRows()) do
+		if row.sel.shown then
+			selected = row.errorObject
+		end
+	end
+	-- Rows are newest first, so the row below "err 3" is "err 2".
+	eq(selected and selected.message, "err 2", "next row down is selected")
+end)
+
+T.case("clearing a search returns to the tab it started from", function()
+	local ns = freshUI()
+	local sid = ns.DB.GetSessionId()
+	ns.DB.Store({ message = "old one", session = sid - 1, counter = 1 })
+	ns.DB.Store({ message = "new one", session = sid, counter = 1 })
+	_G.C_Timer.NewTimer = function(_, fn)
+		fn()
+		return { Cancel = function() end }
+	end
+	ns.UI.Open()
+	local all = buttonWithText("All bugs")
+	all.scripts.OnClick(all)
+	local box
+	for _, w in ipairs(created) do
+		if w.kind == "EditBox" then
+			box = w
+			break
+		end
+	end
+	box.text = "new"
+	fire(box, "OnTextChanged")
+	eq(visibleMessages(), "new one", "search narrowed the list")
+	box.text = ""
+	fire(box, "OnTextChanged")
+	eq(visibleMessages(), "new one,old one", "back on All bugs, not This session")
+end)
+
 T.case("closing the export box releases its text", function()
 	local ns = freshUI()
 	storeErrors(ns, 3)
@@ -508,6 +569,19 @@ T.case("closing the export box releases its text", function()
 	assert(box and box.edit.text ~= "", "export filled")
 	box:Hide()
 	eq(box.edit.text, "", "text dropped on close")
+end)
+
+T.case("a long translated label widens the window instead of overlapping", function()
+	local ns = freshUI()
+	ns.UI.Open()
+	local base = _G.SentinelFrame.width
+	assert(base >= 900, "never narrower than the default")
+	ns = freshUI()
+	ns.L["Reload UI"] = ("W"):rep(60)
+	ns.UI.Open()
+	local reload = buttonWithText(("W"):rep(60))
+	eq(reload.width, 60 * 7 + 24, "button grew to its label")
+	assert(_G.SentinelFrame.width > base, "window grew past " .. base .. ", got " .. tostring(_G.SentinelFrame.width))
 end)
 
 T.finish()

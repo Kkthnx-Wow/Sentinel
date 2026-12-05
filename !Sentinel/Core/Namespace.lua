@@ -16,13 +16,14 @@ ns.Config = {}
 
 -- Shared, mutable runtime state (never written from a secure path).
 ns.State = {
-	initialized = false,
 	sessionId = -1,
 	paused = false,
 	-- A new error was captured and no alert has announced it yet.
 	hadNewErrorThisLoad = false,
 	-- Set when the error window (or auto-open) is deferred across combat.
 	reopenAfterCombat = false,
+	-- Set by Capture.lua when another error catcher kept the error handler this session.
+	handlerBlocked = false,
 }
 
 -----------------------------------------------------------------------
@@ -32,22 +33,24 @@ ns.ADDON_NAME = addonName
 ns.DISPLAY_NAME = "Sentinel"
 ns.PREFIX = "Sentinel" -- addon comm prefix
 -- Version string straight from the .toc, so the UI never drifts out of sync.
--- C_AddOns is the modern accessor, and a client without it still exposes the older global.
--- Without this fallback the title bar would render a bare "v" on those clients.
-local versionFromCAddOns = C_AddOns and C_AddOns.GetAddOnMetadata
-local versionFromGlobal = GetAddOnMetadata
-ns.VERSION = (versionFromCAddOns and versionFromCAddOns(addonName, "Version"))
-	or (versionFromGlobal and versionFromGlobal(addonName, "Version"))
-	or ""
--- Bundled media. The addon owns its icons and minimap button art, so it never depends
--- on built-in Indicator-* paths or magic texture fileIDs that can move between patches.
+-- Retail and Forever both expose metadata only through C_AddOns.
+ns.VERSION = C_AddOns.GetAddOnMetadata(addonName, "Version") or ""
+-- Bundled media, so the icons never depend on built-in paths, atlases or fileIDs that
+-- can move between patches. ICON is the bug logo in blue at rest and ICON_ALERT the
+-- same bug in red while the session has errors (converted by tools/gen_media.py).
 ns.MEDIA = "Interface\\AddOns\\" .. addonName .. "\\Media\\"
-ns.ICON = ns.MEDIA .. "Indicator-Green.tga"
-ns.ICON_ALERT = ns.MEDIA .. "Indicator-Red.tga"
+ns.ICON = ns.MEDIA .. "Logo.tga"
+ns.ICON_ALERT = ns.MEDIA .. "Logo-Alert.tga"
+-- White glow laid over the icon while the mouse is on the minimap button.
+ns.ICON_HOVER = ns.MEDIA .. "Logo-Hover.tga"
 
 -- Keep at most this many stored errors. Beyond this the oldest are dropped so the
 -- SavedVariables file never balloons (see optimization guide section 10).
 ns.MAX_ERRORS = 1000
+
+-- Highest repeat count one error can reach, for local captures, received reports and
+-- rows loaded from SavedVariables alike, so a long-lived spammy error stays bounded.
+ns.MAX_COUNTER = 99999
 
 -- If errors arrive faster than this per second, capture pauses to protect the
 -- frame rate, since addon CPU time competes with rendering.
@@ -55,9 +58,6 @@ ns.ERRORS_PER_SEC_BEFORE_THROTTLE = 10
 
 ns.COLORS = {
 	chat = "|cff00bfff", -- Sentinel brand color, electric blue, matches the title counter and syntax
-	good = "|cff44ff44",
-	bad = "|cffff4411",
-	warn = "|cffffea00",
 }
 
 -- Flat, modern dark theme (RGBA 0-1). The window fill is Material Dark (#121212) and
@@ -72,42 +72,46 @@ ns.THEME = {
 -- Each entry caches the final color-code prefix in `.code`, which avoids
 -- ColorMixin:GenerateHexColor() work during row and detail formatting
 -- (optimization section 3), while still exposing GetRGB() for widget base colors.
-local function makeSyntaxColor(hex, r, g, b)
-	local color = CreateColorFromHexString and CreateColorFromHexString(hex)
-	if not color then
-		return {
-			code = "|c" .. hex,
-			GetRGB = function()
-				return r, g, b
-			end,
-		}
-	end
+-- The 0-1 channels are read from the same hex string, so the two never disagree.
+local function makeSyntaxColor(hex)
+	local r = tonumber(hex:sub(3, 4), 16) / 255
+	local g = tonumber(hex:sub(5, 6), 16) / 255
+	local b = tonumber(hex:sub(7, 8), 16) / 255
 	return {
 		code = "|c" .. hex,
 		GetRGB = function()
-			return color:GetRGB()
+			return r, g, b
 		end,
 	}
 end
 
 ns.SYNTAX = {
-	counter = makeSyntaxColor("ff00bfff", 0, 191 / 255, 1), -- frequency badge (1x), electric blue
-	message = makeSyntaxColor("ffffffff", 1, 1, 1), -- headline error message, crisp white
-	header = makeSyntaxColor("ff00bfff", 0, 191 / 255, 1), -- "Locals" label, electric blue like the counter
-	path = makeSyntaxColor("ff4dd0e1", 77 / 255, 208 / 255, 225 / 255), -- file paths, soft cyan
-	line = makeSyntaxColor("ff00ffff", 0, 1, 1), -- line numbers, bright cyan
-	punct = makeSyntaxColor("ff607d8b", 96 / 255, 125 / 255, 139 / 255), -- punctuation, slate gray
-	varName = makeSyntaxColor("ff80deea", 128 / 255, 222 / 255, 234 / 255), -- locals names, light aqua under the header
-	string = makeSyntaxColor("ffcfd8dc", 207 / 255, 216 / 255, 220 / 255), -- string values, light silver
-	number = makeSyntaxColor("ff00bfff", 0, 191 / 255, 1), -- numeric values, electric blue
-	nilValue = makeSyntaxColor("ffff6b6b", 1, 107 / 255, 107 / 255), -- nil, soft red so the empty value pops
-	keyword = makeSyntaxColor("ffffb74d", 1, 183 / 255, 77 / 255), -- true and false, warm amber
-	stackText = makeSyntaxColor("ff90a4ae", 144 / 255, 164 / 255, 174 / 255), -- stack base, blue-gray under the strings
-	addon = makeSyntaxColor("ffffd180", 1, 209 / 255, 128 / 255), -- addon folder in a stack frame, soft gold so the owner stands out
-	dim = makeSyntaxColor("ff788893", 120 / 255, 136 / 255, 147 / 255), -- game and engine frames, pushed back but still about 4.8:1 on the pane
-	funcName = makeSyntaxColor("ffe0e0e0", 224 / 255, 224 / 255, 224 / 255), -- named functions in a stack frame
-	secret = makeSyntaxColor("ffce93d8", 206 / 255, 147 / 255, 216 / 255), -- <secret ...> placeholders, lavender
-	typeName = makeSyntaxColor("ff81c784", 129 / 255, 199 / 255, 132 / 255), -- widget and table references in locals, soft green
+	counter = makeSyntaxColor("ff00bfff"), -- frequency badge (1x), electric blue
+	message = makeSyntaxColor("ffffffff"), -- headline error message, crisp white
+	header = makeSyntaxColor("ff00bfff"), -- "Locals" label, electric blue like the counter
+	path = makeSyntaxColor("ff4dd0e1"), -- file paths, soft cyan
+	line = makeSyntaxColor("ff00ffff"), -- line numbers, bright cyan
+	punct = makeSyntaxColor("ff6b8896"), -- punctuation, slate gray, 4.6:1 on the pane, a step below dim
+	varName = makeSyntaxColor("ff80deea"), -- locals names, light aqua under the header
+	string = makeSyntaxColor("ffcfd8dc"), -- string values, light silver
+	number = makeSyntaxColor("ff00bfff"), -- numeric values, electric blue
+	nilValue = makeSyntaxColor("ffff6b6b"), -- nil, soft red so the empty value pops
+	keyword = makeSyntaxColor("ffffb74d"), -- true and false, warm amber
+	stackText = makeSyntaxColor("ff90a4ae"), -- stack base, blue-gray under the strings
+	addon = makeSyntaxColor("ffffd180"), -- addon folder in a stack frame, soft gold so the owner stands out
+	dim = makeSyntaxColor("ff788893"), -- game and engine frames, pushed back but still about 4.8:1 on the pane
+	funcName = makeSyntaxColor("ffe0e0e0"), -- named functions in a stack frame
+	secret = makeSyntaxColor("ffce93d8"), -- <secret ...> placeholders, lavender
+	typeName = makeSyntaxColor("ff81c784"), -- widget and table references in locals, soft green
+}
+
+-- Interface colours, kept apart from the syntax roles above so retuning how code reads
+-- never recolours buttons or tooltips. Ratios are against the #1A1A1A pane.
+ns.CHROME = {
+	accent = makeSyntaxColor("ff00bfff"), -- brand blue: buttons, selection, tooltip titles, title count
+	label = makeSyntaxColor("ffcfd8dc"), -- tooltip labels and click hints, 12:1
+	muted = makeSyntaxColor("ff788893"), -- empty states, version tag, footnotes, 4.8:1
+	received = makeSyntaxColor("ffff9800"), -- reports from another player, orange apart from addon gold
 }
 
 -----------------------------------------------------------------------

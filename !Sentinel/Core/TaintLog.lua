@@ -13,11 +13,13 @@ local MAX_LEVEL = 4
 
 local floor = math.floor
 
+-- Only 0 to MAX_LEVEL have names. L returns its key for a missing entry, so a level set
+-- by hand through /console (for example 11) shows as its number, not "TaintLog level 11".
 local function levelName(level)
-	if level == 0 then
-		return L["TaintLog level 0"]
+	if level >= 0 and level <= MAX_LEVEL then
+		return L["TaintLog level " .. level]
 	end
-	return L["TaintLog level " .. level] or tostring(level)
+	return tostring(level)
 end
 
 function TaintLog.IsAvailable()

@@ -99,4 +99,16 @@ T.case("rows saved before the size cap are trimmed at load without splitting UTF
 	eq(locals:sub(-4), "\n...", "marker")
 end)
 
+T.case("capping a block with no line break takes one pass", function()
+	local ns = freshDB({ errors = {}, session = 1 })
+	local long = ("x"):rep(9000)
+	local start = os.clock()
+	local cut
+	for _ = 1, 20 do
+		cut = ns.CapBlock(long)
+	end
+	assert(os.clock() - start < 0.1, "20 caps took " .. (os.clock() - start) .. " s")
+	eq(cut, ("x"):rep(8000) .. "\n...", "byte cut at the cap, then the marker")
+end)
+
 T.finish()

@@ -4,6 +4,85 @@ All notable changes to **Sentinel** are documented here. This project follows
 [Semantic Versioning](https://semver.org/) and the spirit of
 [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+### Added
+
+- **New logo.** A crystal bug replaces the green and red dots in the addon list, the
+  minimap button, the Addon Compartment and data brokers. It is blue at rest and turns
+  red while the session has errors, fading in when the first error lands. The minimap
+  button lights a cyan outline around the bug on hover.
+- **Standard minimap button frame.** The button now wears the game's own minimap
+  ring and backing, laid out like the game's tracking button, so it
+  matches the other buttons around the minimap. They are the game's own files, which
+  minimap button collectors recognise and strip, leaving only the logo.
+- **Told when another error catcher is in the way.** If an older error catcher loaded
+  first and kept the error handler, login now says so and names it. It was already
+  disabled for the next load, but nothing explained why no errors showed until then.
+  An unknown addon holding the handler gets its own message, since nothing was
+  disabled.
+- **Translations** for the new messages in all nine supported languages.
+
+### Fixed
+
+- **Accented letters in German, French, Spanish, Portuguese and Italian.** The
+  translations stored each accent as a single Latin-1 byte, which is not valid UTF-8,
+  so words like "Löschen" rendered broken in game.
+- **A broken display could trip flood protection.** The window and minimap are notified
+  through a path that hands their errors back to Sentinel. A fault in one used to
+  re-enter capture repeatedly. It is now stored once and not announced again.
+- **Blocked actions hid each other.** Only the first blocked call from an addon was
+  recorded for the whole session. Each different blocked function is now recorded once.
+- **Send dialogs work from the keyboard.** Enter sends and Escape closes, and the name
+  box has focus when the dialog opens. The dialog also sends the error it was opened
+  for, even if another row is picked while it is open.
+- **The export box closes with the window** and on Escape.
+- **Hitch on errors with one long line.** Capping a stack or locals dump with no line
+  break, and trimming its tail, scanned the text once per byte. Each took about a
+  fifth of a second, on capture and again when the error was shown.
+- **Locals vanished when the dump was one line.** The whole dump was mistaken for a cut
+  tail and dropped. Only a dangling last line after real lines is trimmed now.
+- **Blocked actions lost their addon on non-English clients.** They were stored in the
+  client's language, which the culprit parser could not read. They are stored in
+  English now, like every Lua error.
+- **Rethrown errors showed the wrong path.** A message such as "a.lua:5: b.lua:10: x"
+  painted "a.lua:5: b.lua" as the file. The headline now splits at the first location,
+  like the list row, and the inner path drops its "Interface/AddOns/" prefix too.
+- **Shortened paths kept a fragment.** When the client cut a long path inside
+  "Interface/AddOns/", stack frames showed leftovers such as "...ns/Blizzard_X" or
+  "...eBlizzard_X". The fragment is now removed, and a game folder is named in the
+  row as it is for a full path.
+- **Infinite values were not coloured.** Locals holding infinity or NaN now take the
+  number colour.
+- **Copy and Export left link codes in.** Item and spell links in a message kept their
+  raw link markup, and a stray "|c" or "||" could come out wrong. Links now keep only
+  their visible text, and every other pipe shows exactly as captured.
+- **A hand-set taint log level showed a raw key.** A level above 4 set through
+  /console read as "TaintLog level 11". It now shows the number.
+- **A tainting addon read as a variable.** In "tainted by 'X'" and "AddOn 'X'", the
+  name is now painted in the addon gold used everywhere else.
+- **A shared report could carry a broken count.** A peer could send a fractional or
+  not-a-number counter. It is now made a whole number.
+
+### Changed
+
+- Removed checks for functions every supported client has, settings and helpers that
+  were never read, and duplicated limits that are now shared.
+- Buttons widen to fit translated labels, and the window widens with them when a row
+  would otherwise run into itself, so long German or Russian labels never overlap.
+- Deleting an error selects its neighbor instead of jumping to the newest, and
+  clearing a search returns to the tab it started from.
+- The minimap tooltip lists up to eight session errors and says how many more there
+  are, or how many are stored when the session is clean.
+- One palette everywhere. The window, tooltips and minimap button now draw from a
+  small set of interface colours kept apart from the code colours: brand blue, a light
+  label, a muted grey and an orange for reports from other players. Loose greys, a
+  second orange and four hand-typed copies of the brand blue are gone. Tooltip labels
+  read clearly against muted footnotes again, and minimap click hints no longer use
+  the file path colour.
+- Punctuation in stacks and locals is a touch lighter, so it meets the 4.5:1 contrast
+  minimum on the pane.
+
 ## [1.7.0] - 2026-11-22
 
 ### Added

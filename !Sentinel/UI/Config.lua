@@ -43,19 +43,12 @@ function Config.Initialize()
 	if category then
 		return
 	end
-	-- Older Classic clients may not ship the modern Settings API. The addon still
-	-- works there, it just has no options panel.
-	if not Settings or not Settings.RegisterVerticalLayoutCategory then
-		return
-	end
-	category = Settings.RegisterVerticalLayoutCategory(ns.DISPLAY_NAME)
-	ns.Config.category = category
+	-- Retail and Forever both ship the Settings API, and every UI file has loaded by
+	-- the time ADDON_LOADED or a slash command gets here.
+	local layout
+	category, layout = Settings.RegisterVerticalLayoutCategory(ns.DISPLAY_NAME)
 
-	addCheckbox("minimap", L["Show minimap button"], L["Toggle the Sentinel button next to the minimap."], function(value)
-		if ns.UI.SetMinimapShown then
-			ns.UI.SetMinimapShown(value)
-		end
-	end)
+	addCheckbox("minimap", L["Show minimap button"], L["Toggle the Sentinel button next to the minimap."], ns.UI.SetMinimapShown)
 	addCheckbox("sound", L["Play a sound on new errors"], L["Plays a short sound (throttled) whenever a new, unique error is caught."])
 	addCheckbox("chat", L["Announce new errors in chat"], L["Prints a short notice to chat when a new error is caught. Includes a clickable link to open that error."])
 	addCheckbox("autoOpen", L["Auto-open on error"], L["Automatically open the window when a new error is caught (never during combat)."])
@@ -67,54 +60,22 @@ function Config.Initialize()
 		L["Normal"],
 		L["Large"],
 		L["X-Large"],
-	}, function(value)
-		if ns.UI.SetDetailFontSize then
-			ns.UI.SetDetailFontSize(value)
-		end
-	end)
+	}, ns.UI.SetDetailFontSize)
 
-	-- Wipe button
-	if CreateSettingsButtonInitializer then
-		local initializer = CreateSettingsButtonInitializer(L["Wipe all stored errors"], L["Wipe all stored errors"], function()
-			if ns.UI.ConfirmWipe then
-				ns.UI.ConfirmWipe()
-			end
-		end, L["Permanently delete every stored error from every session."], true)
-		local layout = SettingsPanel and SettingsPanel.GetLayout and SettingsPanel:GetLayout(category)
-		if layout then
-			layout:AddInitializer(initializer)
-		end
-	end
+	layout:AddInitializer(CreateSettingsButtonInitializer(L["Wipe all stored errors"], L["Wipe all stored errors"], ns.UI.ConfirmWipe, L["Permanently delete every stored error from every session."], true))
 
-	-- Taint log (12.0+ retail only)
-	if CreateSettingsButtonInitializer and ns.TaintLog.IsAvailable() then
-		local initializer = CreateSettingsButtonInitializer(
-			L["Taint log"],
-			L["Taint log"],
-			function()
-				local level = ns.TaintLog.CycleLevel()
-				if ns.UI.UpdateTaintLogButton then
-					ns.UI.UpdateTaintLogButton()
-				end
-				ns.Print(ns.TaintLog.GetStatusLine(level))
-			end,
-			L["Cycle Blizzard taintLog level (0-4). Output is written to taint.log."],
-			false
-		)
-		local layout = SettingsPanel and SettingsPanel.GetLayout and SettingsPanel:GetLayout(category)
-		if layout then
-			layout:AddInitializer(initializer)
-		end
+	if ns.TaintLog.IsAvailable() then
+		layout:AddInitializer(CreateSettingsButtonInitializer(L["Taint log"], L["Taint log"], function()
+			local level = ns.TaintLog.CycleLevel()
+			ns.UI.UpdateTaintLogButton()
+			ns.Print(ns.TaintLog.GetStatusLine(level))
+		end, L["Cycle Blizzard taintLog level (0-4). Output is written to taint.log."], false))
 	end
 
 	Settings.RegisterAddOnCategory(category)
 end
 
 function Config.Open()
-	if not category then
-		Config.Initialize()
-	end
-	if category then
-		Settings.OpenToCategory(category:GetID())
-	end
+	Config.Initialize()
+	Settings.OpenToCategory(category:GetID())
 end
