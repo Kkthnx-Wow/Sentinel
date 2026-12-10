@@ -1,7 +1,7 @@
 -- Sentinel: Core.lua
 -- Loads last. Wires together capture notifications, alerts, slash commands, the
 -- settings panel, and the public API. Uses an event dispatch table rather than an
--- if/elseif chain (optimization section 5).
+-- if/elseif chain.
 
 local addonName, ns = ...
 local DB = ns.DB
@@ -182,9 +182,7 @@ SlashCmdList.SENTINEL = function(msg)
 		if not TaintLog.IsAvailable() then
 			ns.Print(L["Taint log is not available on this client."])
 		else
-			local level = TaintLog.CycleLevel()
-			UI.UpdateTaintLogButton()
-			ns.Print(TaintLog.GetStatusLine(level))
+			TaintLog.CycleAndAnnounce()
 		end
 	elseif msg == "test" then
 		ns.Print(L["Generating a test error..."])

@@ -58,7 +58,17 @@ function Support.newEnv()
 		GetAddOnMetadata = function()
 			return "test"
 		end,
+		GetNumAddOns = function()
+			return #env.addOnList
+		end,
+		GetAddOnInfo = function(i)
+			return env.addOnList[i]
+		end,
 	}
+	env.addOnList = {}
+	_G.GetLocale = function()
+		return "enUS"
+	end
 	_G.CreateFrame = newFrame
 	_G.UIParent = newFrame()
 	_G.EventRegistry = {
@@ -81,10 +91,21 @@ function Support.newEnv()
 	end
 	_G.strmatch = string.match
 	_G.LibStub = nil
-	_G.GetCallstackHeight = nil
-	_G.GetErrorCallstackHeight = nil
-	_G.issecretvalue = nil
-	_G.canaccessvalue = nil
+	-- Both target clients ship these, so the addon calls them without a guard. The
+	-- height is measured from the real Lua stack, and no error height is reported.
+	_G.GetCallstackHeight = function()
+		local n = 0
+		while debug.getinfo(n + 2, "l") do
+			n = n + 1
+		end
+		return n
+	end
+	_G.GetErrorCallstackHeight = function()
+		return nil
+	end
+	_G.issecretvalue = function()
+		return false
+	end
 	_G.SentinelDB = nil
 	_G.SentinelCharDB = nil
 	return env

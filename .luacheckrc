@@ -43,6 +43,7 @@ read_globals = {
 	"geterrorhandler",
 	"GetCursorPosition",
 	"GetErrorCallstackHeight",
+	"GetLocale",
 	"GetTime",
 	"InCombatLockdown",
 	"IsAltKeyDown",

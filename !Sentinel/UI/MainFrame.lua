@@ -17,6 +17,9 @@ local TaintLog = ns.TaintLog
 local Widgets = ns.Widgets
 
 local floor = math.floor
+local ceil = math.ceil
+local max = math.max
+local min = math.min
 
 local ROW_HEIGHT = 18
 local SEARCH_DEBOUNCE = 0.15
@@ -26,7 +29,9 @@ local LIST_VIEW_HEIGHT = 358
 -- an EditBox freezes the client for seconds.
 local EXPORT_MAX_CHARS = 200000
 
--- Skip tooltips in instance combat, where frame APIs can trip secret or taint noise.
+-- Skip tooltips in instance combat. GameTooltip is shared with Blizzard's unit and
+-- spell tooltips, which read secret values there, and leaving it last touched by addon
+-- code is how that taint spreads. The minimap button uses the same rule.
 local function shouldSuppressTooltip()
 	if not InCombatLockdown() then
 		return false
@@ -34,14 +39,15 @@ local function shouldSuppressTooltip()
 	local _, instanceType = IsInInstance()
 	return instanceType == "raid" or instanceType == "party" or instanceType == "pvp" or instanceType == "arena"
 end
+ns.UI.ShouldSuppressTooltip = shouldSuppressTooltip
 
--- Reused scratch tables (optimization guide section 3/7).
+-- Reused scratch tables, so refreshes do not allocate.
 local listScratch = {}
 local exportParts = {}
 local searchDebounceTimer
 
 -- Precompute the row label format once (constant colour code + format spec) so the
--- per-row path in RefreshRows never rebuilds it (optimization guide section 3).
+-- per-row path in RefreshRows never rebuilds it.
 local ROW_FORMAT = ns.SYNTAX.counter.code .. "%dx|r %s"
 -- Rows received from another player carry an orange mark, the same orange as "Sent by".
 local RECEIVED_MARK = ns.CHROME.received.code .. "*|r "
@@ -76,15 +82,12 @@ local state = {
 	viewSession = nil,
 }
 
--- Button skin (tabs, action buttons, close). Keep Blizzard's native button
--- textures, then desaturate/tint them the same way the close button looked good:
--- grey button art, white text, original bevel/border.
------------------------------------------------------------------------
--- Vertex tints multiplied over the desaturated (grey) native art. Rest is the brand
--- accent, hover and active push past it toward cyan. The engine clamps each channel at 1.0.
+-- Button skin (tabs, action buttons, close). The bundled copies of the game's button
+-- art are desaturated and tinted, keeping their bevel and border with white text.
+-- Vertex tints are multiplied over the grey art. Rest is the brand accent, and hover
+-- and the active tab share a brighter cyan. The engine clamps each channel at 1.0.
 local BUTTON_REST_R, BUTTON_REST_G, BUTTON_REST_B = ns.CHROME.accent:GetRGB()
-local BUTTON_HOVER_R, BUTTON_HOVER_G, BUTTON_HOVER_B = 0.29, 1.0, 1.0
-local BUTTON_ACTIVE_R, BUTTON_ACTIVE_G, BUTTON_ACTIVE_B = 0.29, 1.0, 1.0
+local BUTTON_LIT_R, BUTTON_LIT_G, BUTTON_LIT_B = 0.29, 1.0, 1.0
 
 local function tintButtonTextures(b, r, g, bl)
 	local textures = b.sentinelButtonTextures
@@ -99,7 +102,7 @@ end
 
 local function applyButtonColors(b)
 	if b.isActive then
-		tintButtonTextures(b, BUTTON_ACTIVE_R, BUTTON_ACTIVE_G, BUTTON_ACTIVE_B)
+		tintButtonTextures(b, BUTTON_LIT_R, BUTTON_LIT_G, BUTTON_LIT_B)
 	else
 		tintButtonTextures(b, BUTTON_REST_R, BUTTON_REST_G, BUTTON_REST_B)
 	end
@@ -112,7 +115,7 @@ local function applyButtonColors(b)
 end
 
 local function onButtonEnter(b)
-	tintButtonTextures(b, BUTTON_HOVER_R, BUTTON_HOVER_G, BUTTON_HOVER_B)
+	tintButtonTextures(b, BUTTON_LIT_R, BUTTON_LIT_G, BUTTON_LIT_B)
 end
 
 local function onButtonLeave(b)
@@ -132,6 +135,7 @@ local function collectButtonTextures(b)
 	b.sentinelButtonTextures = textures
 end
 
+-- The close button has no label, so the font string step is skipped for it.
 local function skinButton(b)
 	collectButtonTextures(b)
 	local fs = b:GetFontString()
@@ -143,12 +147,6 @@ local function skinButton(b)
 	applyButtonColors(b)
 end
 
-local function skinCloseButton(b)
-	collectButtonTextures(b)
-	b:HookScript("OnEnter", onButtonEnter)
-	b:HookScript("OnLeave", onButtonLeave)
-	applyButtonColors(b)
-end
 
 -- Hover help for tabs and action buttons. The title reuses the button's own label
 -- (brand cyan, matching the row tooltip header) and the body explains what it does,
@@ -270,7 +268,7 @@ local function updateDetail()
 	detailText:SetText(text)
 	-- Resize the scroll child height so the scrollbar reflects the full formatted
 	-- body. Width is owned by the scroll frame's OnSizeChanged, so leave it alone.
-	local contentHeight = math.max(detailText:GetStringHeight() + 4, 1)
+	local contentHeight = max(detailText:GetStringHeight() + 4, 1)
 	detailChild:SetHeight(contentHeight)
 	if detailScroll and not sameError then
 		scrollDetailToTop()
@@ -310,8 +308,8 @@ local function onRowClick(row)
 	updateDetail()
 end
 
--- Hover summary, when it last fired, how many times, which session, and -- if the
--- bug was shared by another player -- who sent it.
+-- Hover summary, when it last fired, how many times, which session, and who sent it
+-- when the bug came from another player.
 local function onRowEnter(row)
 	if shouldSuppressTooltip() then
 		return
@@ -394,9 +392,9 @@ local function layoutRows()
 	end
 	local list = state.list
 	local n = #list
-	local poolSize = math.ceil((listScroll:GetHeight() or 0) / ROW_HEIGHT)
+	local poolSize = ceil((listScroll:GetHeight() or 0) / ROW_HEIGHT)
 	if poolSize < 1 then
-		poolSize = math.ceil(LIST_VIEW_HEIGHT / ROW_HEIGHT)
+		poolSize = ceil(LIST_VIEW_HEIGHT / ROW_HEIGHT)
 	end
 	poolSize = poolSize + 1 -- one partly-visible row at the bottom edge
 	for slot = #rows + 1, poolSize do
@@ -405,7 +403,7 @@ local function layoutRows()
 
 	layoutPass = layoutPass + 1
 	local firstIndex = floor(listScroll:GetVerticalScroll() / ROW_HEIGHT) + 1
-	local lastIndex = math.min(firstIndex + poolSize - 1, n)
+	local lastIndex = min(firstIndex + poolSize - 1, n)
 	local selected = state.selected
 	for index = firstIndex, lastIndex do
 		local err = list[n - index + 1]
@@ -458,7 +456,7 @@ function UI.RefreshRows()
 		return
 	end
 	local n = #state.list
-	listChild:SetHeight(math.max(n * ROW_HEIGHT, 1))
+	listChild:SetHeight(max(n * ROW_HEIGHT, 1))
 	layoutRows()
 	countText:SetText((ns.CHROME.accent.code .. "%d|r"):format(n))
 	if listEmpty then
@@ -539,6 +537,15 @@ function updateSessionNav()
 	sessionNav.newer:SetEnabled(DB.GetNeighborSession(viewing, 1) ~= nil)
 end
 
+-- Lights the button for `tab`. "search" matches no button, so it clears them all.
+local function highlightTab(tab)
+	for i = 1, #tabButtons do
+		local b = tabButtons[i]
+		b.isActive = (b.tab == tab)
+		applyButtonColors(b)
+	end
+end
+
 local function selectTab(tab)
 	state.tab = tab
 	state.selected = nil
@@ -554,10 +561,7 @@ local function selectTab(tab)
 	if tab ~= "search" then
 		searchBox:SetText("")
 	end
-	for _, b in pairs(tabButtons) do
-		b.isActive = (b.tab == tab)
-		applyButtonColors(b)
-	end
+	highlightTab(tab)
 	resetListScroll()
 	UI.Refresh()
 end
@@ -566,8 +570,9 @@ end
 -- Export / Copy dialog (reusable read-only text box)
 -----------------------------------------------------------------------
 local exportFrame
--- Plain text for a list of errors, oldest first. Past EXPORT_MAX_CHARS the oldest
--- errors are left out, since a huge string freezes the EditBox.
+-- Plain text for a list of errors, oldest first, then the client and addon context.
+-- Past EXPORT_MAX_CHARS the oldest errors are left out, since a huge string freezes
+-- the EditBox.
 local function buildExportText(list)
 	wipe(exportParts)
 	local total = #list
@@ -588,7 +593,8 @@ local function buildExportText(list)
 	if kept < total then
 		ns.Print(L["Export limited to the newest %d of %d errors."]:format(kept, total))
 	end
-	local text = table.concat(exportParts, "\n\n" .. ("-"):rep(40) .. "\n\n", 1, kept)
+	local separator = "\n\n" .. ("-"):rep(40) .. "\n\n"
+	local text = table.concat(exportParts, separator, 1, kept) .. separator .. Format.EnvironmentReport()
 	-- The parts can total hundreds of kilobytes, so do not keep them alive until the
 	-- next export.
 	wipe(exportParts)
@@ -613,7 +619,7 @@ local function showExport(text)
 		-- Brand title to match the main frame, with the copy hint beneath it.
 		local title = exportFrame:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
 		title:SetPoint("TOPLEFT", 16, -16)
-		title:SetText(ns.COLORS.chat .. ns.DISPLAY_NAME .. "|r")
+		title:SetText(ns.CHROME.accent.code .. ns.DISPLAY_NAME .. "|r")
 
 		local hint = exportFrame:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
 		hint:SetPoint("BOTTOMLEFT", title, "BOTTOMRIGHT", 5, 0)
@@ -624,7 +630,7 @@ local function showExport(text)
 
 		local close = Widgets.CreateCloseButton(exportFrame)
 		close:SetPoint("TOPRIGHT", -15, -15)
-		skinCloseButton(close)
+		skinButton(close)
 
 		-- Recessed charcoal pane around the text box, like the main frame's panes.
 		local pane = makePane(exportFrame)
@@ -786,7 +792,7 @@ local function fitWindowWidth()
 		for _, frame in ipairs(row) do
 			width = width + frame:GetWidth()
 		end
-		need = math.max(need, width)
+		need = max(need, width)
 	end
 	window:SetWidth(floor(need + 0.5))
 end
@@ -812,8 +818,8 @@ local function makeTab(parent, text, tab, tooltip)
 		setButtonTooltip(b, text, tooltip)
 	end
 
-	-- Selected-tab highlight. The auction-house nav "select" atlas is built
-	-- for rectangular nav buttons, so it hugs the tab shape. Drawn on OVERLAY with
+	-- Selected-tab highlight. The bundled copy of the auction house nav "select" art is
+	-- made for rectangular nav buttons, so it hugs the tab shape. Drawn on OVERLAY with
 	-- additive blend and the theme cyan tint so it sits over the grey button art
 	-- without hiding the bevel or label.
 	local glow = b:CreateTexture(nil, "OVERLAY")
@@ -847,19 +853,19 @@ local function Build()
 
 	local title = window:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
 	title:SetPoint("TOPLEFT", 16, -16)
-	title:SetText(ns.COLORS.chat .. ns.DISPLAY_NAME .. "|r")
+	title:SetText(ns.CHROME.accent.code .. ns.DISPLAY_NAME .. "|r")
 
 	-- Version tag, two font sizes smaller than the title (Large -> Normal -> Small),
-	-- muted gray, baseline-aligned just to the right of the name. The old charcoal
-	-- (#3F3F46) was under 2:1 against the #121212 fill and read as blank.
+	-- muted gray, baseline-aligned just to the right of the name. Anything darker than
+	-- the muted tone drops under 2:1 on the #121212 fill and reads as blank.
 	local version = window:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
 	version:SetPoint("BOTTOMLEFT", title, "BOTTOMRIGHT", 5, 0)
 	version:SetTextColor(MUTED_R, MUTED_G, MUTED_B)
 	version:SetText("v" .. ns.VERSION)
 
-	-- A muted vertical rule separates the count from the version, so "v1.6.0 3"
-	-- no longer reads as one four-part version string. A texture is used instead of a
-	-- glyph so it renders regardless of the client font.
+	-- A muted vertical rule separates the count from the version, so the two never read
+	-- as one longer version string. A texture is used instead of a glyph so it renders
+	-- regardless of the client font.
 	local countDivider = window:CreateTexture(nil, "ARTWORK")
 	countDivider:SetColorTexture(unpack(ns.THEME.paneBorder))
 	countDivider:SetSize(1, 12)
@@ -870,7 +876,7 @@ local function Build()
 
 	local close = Widgets.CreateCloseButton(window)
 	close:SetPoint("TOPRIGHT", -15, -15)
-	skinCloseButton(close)
+	skinButton(close)
 
 	-- Tabs
 	local tabAll = makeTab(window, L["All bugs"], "all", L["Every error stored across every session, including reports received from other players."])
@@ -923,10 +929,7 @@ local function Build()
 			end
 			state.tab = "search"
 			state.selected = nil
-			for _, b in pairs(tabButtons) do
-				b.isActive = false
-				applyButtonColors(b)
-			end
+			highlightTab("search")
 			resetListScroll()
 			scheduleSearchRefresh()
 		elseif state.tab == "search" then
@@ -1069,11 +1072,7 @@ local function Build()
 	deleteBtn:SetPoint("RIGHT", clearBtn, "LEFT", -6, 0)
 
 	if TaintLog.IsAvailable() then
-		taintBtn = makeActionButton(window, TaintLog.GetButtonLabel(), 110, function()
-			local level = TaintLog.CycleLevel()
-			updateTaintLogButton()
-			ns.Print(TaintLog.GetStatusLine(level))
-		end, TaintLog.GetTooltip())
+		taintBtn = makeActionButton(window, TaintLog.GetButtonLabel(), 110, TaintLog.CycleAndAnnounce, L["TaintLog button tooltip"])
 		taintBtn:SetPoint("RIGHT", deleteBtn, "LEFT", -6, 0)
 	end
 
@@ -1105,10 +1104,7 @@ local function Build()
 			end
 			state.tab = tab
 			searchBox:SetText("")
-			for _, b in pairs(tabButtons) do
-				b.isActive = (b.tab == tab)
-				applyButtonColors(b)
-			end
+			highlightTab(tab)
 			state.selected = pending
 			resetListScroll()
 			UI.Refresh()
@@ -1128,9 +1124,8 @@ local function Build()
 
 	-- A user-initiated close (Escape via UISpecialFrames, the X button, or the
 	-- /sentinel toggle) must cancel any queued post-combat reopen. Otherwise a
-	-- window you closed mid-combat would spring back the instant combat ends,
-	-- which is exactly the "stuck to combat" behaviour we are fixing. The combat
-	-- auto-hide sets combatHiding first so its own Hide() stays exempt.
+	-- window you closed mid-combat would spring back the instant combat ends. The
+	-- combat auto-hide sets combatHiding first so its own Hide() stays exempt.
 	window:SetScript("OnHide", function()
 		clearSearchCache()
 		-- The export box belongs to the window, so it never outlives it.

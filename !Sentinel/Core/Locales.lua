@@ -159,8 +159,7 @@ L["TaintLog button tooltip"] = "Cycles Blizzard's taintLog level (left-click). D
 L["Taint log"] = "Taint log"
 L["Taint log is not available on this client."] = "Taint log is not available on this client."
 
--- New in 1.5.5
-L["Sharing is unavailable (missing libraries). Use Export instead."] = "Sharing is unavailable (missing libraries). Use Export instead."
+-- Capture, sharing and taint log messages
 L["Generating a test error..."] = "Generating a test error..."
 L["This cannot be undone."] = "This cannot be undone."
 L["Unsupported error report version. Ask the sender to update Sentinel."] = "Unsupported error report version. Ask the sender to update Sentinel."

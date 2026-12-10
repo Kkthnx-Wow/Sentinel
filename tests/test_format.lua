@@ -146,6 +146,15 @@ T.case("a source name cut inside Interface/AddOns/ loses the fragment", function
 	eq(strip(ns.Format.ShortMessage({ message = "...ns/Blizzard_X/A.lua:9: boom" })), "Blizzard_X  boom", "row names the game folder")
 end)
 
+T.case("the environment report lists the client and loaded addons with versions", function()
+	local ns, env = freshFormat()
+	env.addOnList = { "zeta", "Alpha", "NotLoaded" }
+	env.loadedAddOns = { zeta = true, Alpha = true }
+	local report = ns.Format.EnvironmentReport()
+	eq(report:find("WoW 12.1.5 (build 1, interface 120105), enUS", 1, true) ~= nil, true, "client line: " .. report)
+	eq(report:find("Loaded addons (2): Alpha test, zeta test", 1, true) ~= nil, true, "sorted addons: " .. report)
+end)
+
 T.case("infinite locals are numbers and a tainting addon is painted gold", function()
 	local ns = freshFormat()
 	local text = ns.Format.FormatError({

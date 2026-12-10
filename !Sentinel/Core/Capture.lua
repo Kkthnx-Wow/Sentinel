@@ -16,25 +16,9 @@ local time = G.time
 local tostring = tostring
 local wipe = wipe
 
--- Hot-path upvalues for the capture path, which can get bursty (optimization section 3).
+-- Hot-path upvalues for the capture path, which can get bursty.
 local State = ns.State
 local MAX_PER_SEC = ns.ERRORS_PER_SEC_BEFORE_THROTTLE
-
------------------------------------------------------------------------
--- Only one addon can own the error handler at a time. Older error grabbers
--- install their own and then blank out seterrorhandler, which would quietly
--- swallow ours, so we disable the known ones. This takes effect on the next reload.
--- The ones already running this session are remembered so login can say why
--- nothing is being caught until then.
------------------------------------------------------------------------
-local OTHER_GRABBERS = { "!BugGrabber", "!BaudErrorFrame", "!Swatter", "!ImprovedErrorFrame" }
-for _, name in ipairs(OTHER_GRABBERS) do
-	-- DisableAddOn throws on a name it doesn't recognize, so wrap it in pcall.
-	if pcall(C_AddOns.DisableAddOn, name) and C_AddOns.IsAddOnLoaded(name) then
-		State.rivalGrabbers = State.rivalGrabbers or {}
-		State.rivalGrabbers[#State.rivalGrabbers + 1] = name
-	end
-end
 
 -----------------------------------------------------------------------
 -- Walk the call stack back to the frame where the error actually happened, so
@@ -44,41 +28,30 @@ local resolveErrorStack
 -- Stack height when the client entered captureError. The faulting function is the
 -- frame that called the handler, so it sits exactly one level past captureError.
 local handlerHeight
--- Last-resort level for clients without GetCallstackHeight: resolveErrorStack,
--- captureStackLocals, storeError, pcall and captureError sit above the fault.
-local FIXED_FAULT_LEVEL = 6
 local GetCallstackHeight = GetCallstackHeight
 do
 	local GetErrorCallstackHeight = GetErrorCallstackHeight
 	local debugstack = debugstack
 	function resolveErrorStack()
-		local height = GetCallstackHeight and GetCallstackHeight()
-		local errorCallStackHeight = GetErrorCallstackHeight and GetErrorCallstackHeight()
-		if errorCallStackHeight and height then
+		local height = GetCallstackHeight()
+		local errorCallStackHeight = GetErrorCallstackHeight()
+		if errorCallStackHeight then
 			local debugStackLevel = height - (errorCallStackHeight - 1)
 			if debugStackLevel >= 1 then
 				return debugstack(debugStackLevel), debugStackLevel
 			end
 		end
 		-- The client sometimes reports no error height. A fixed offset breaks whenever
-		-- the capture path changes shape (it once pointed into our own store step), so
-		-- measure from the handler's own entry height instead.
-		local level = FIXED_FAULT_LEVEL
-		if height and handlerHeight then
-			level = height - handlerHeight + 2
-		end
+		-- the capture path changes shape, so measure from the handler's entry height.
+		local level = height - handlerHeight + 2
 		return debugstack(level), level
 	end
 end
 
+-- The second argument is skipFunctionsAndUserdata. Passing true drops function and
+-- userdata locals, which matches Blizzard's own handler and keeps the dump small.
 local function resolveErrorLocals(level)
-	if debuglocals then
-		-- The second arg is skipFunctionsAndUserdata. Passing true drops function and
-		-- userdata locals, which matches Blizzard's own handler and keeps the dump
-		-- small and readable instead of spilling whole tables and closures.
-		return debuglocals(level, true)
-	end
-	return nil
+	return debuglocals(level, true)
 end
 
 -----------------------------------------------------------------------
@@ -111,13 +84,6 @@ function ns.IsFloodPaused()
 	return false
 end
 
--- Re-entrancy guard. It is true only while we are in the middle of capturing one
--- error. If a second error fires during that window our own capture code faulted,
--- so we surface it and bail out to avoid an infinite handler loop. This is far more
--- precise than matching on the addon folder name, which wrongly dropped any error
--- that merely mentioned our path (the /sen test error and real Sentinel UI bugs).
-local processing = false
-
 -- True while subscribers are being notified (see the end of captureError).
 local dispatching = false
 
@@ -140,10 +106,28 @@ local function captureStackLocals()
 	return capBlock(stack), capBlock(locals)
 end
 
--- The actual store and dedupe work. Runs behind the re-entrancy guard and inside
--- pcall (see captureError), so a fault in here can never wedge capture. Returns the
--- stored error object and whether it was genuinely new.
-local function storeError(errorMessage, isSimple, session)
+-- Every secret message reads the same placeholder, so on its own it would fold every
+-- unrelated secret error into one row. The first stack line names the call site, which
+-- keeps errors from different places apart while repeats of one still merge.
+local SECRET_MESSAGE = "<secret error message>"
+local function secretMessageAt(stack)
+	local site = type(stack) == "string" and stack:match("^%s*([^\n]-)%s*\n") or nil
+	if site and site ~= "" then
+		return SECRET_MESSAGE .. " at " .. site
+	end
+	return SECRET_MESSAGE
+end
+
+-- The actual store and dedupe work. Runs inside pcall (see captureError), so a fault
+-- in here can never wedge capture. Returns the stored error object and whether it was
+-- genuinely new.
+local function storeError(errorMessage, isSimple, session, isSecret)
+	-- Captured here, at the same depth as below, so the stack level math still holds.
+	local stack, locals
+	if isSecret and not isSimple then
+		stack, locals = captureStackLocals()
+		errorMessage = secretMessageAt(stack)
+	end
 	local errorObject, index = DB.FetchByMessage(errorMessage)
 	local isNew = not errorObject
 
@@ -157,7 +141,9 @@ local function storeError(errorMessage, isSimple, session)
 			counter = 1,
 		}
 		DB.Store(errorObject)
-		if not isSimple then
+		if stack then
+			errorObject.stack, errorObject.locals = stack, locals
+		elseif not isSimple then
 			errorObject.stack, errorObject.locals = captureStackLocals()
 		end
 	else
@@ -172,7 +158,9 @@ local function storeError(errorMessage, isSimple, session)
 			DB.Store(errorObject)
 			errorObject.session = session
 			errorObject.time = time()
-			if not isSimple then
+			if stack then
+				errorObject.stack, errorObject.locals = stack, locals
+			elseif not isSimple then
 				errorObject.stack, errorObject.locals = captureStackLocals()
 			end
 		else
@@ -185,8 +173,12 @@ local function storeError(errorMessage, isSimple, session)
 			end
 			-- Refresh stack/locals on repeats idle more than two minutes so recurring
 			-- errors don't keep a stale trace from the first occurrence.
-			if not isSimple and elapsed > 120 then
-				errorObject.stack, errorObject.locals = captureStackLocals()
+			if elapsed > 120 then
+				if stack then
+					errorObject.stack, errorObject.locals = stack, locals
+				elseif not isSimple then
+					errorObject.stack, errorObject.locals = captureStackLocals()
+				end
 			end
 		end
 	end
@@ -196,7 +188,7 @@ end
 
 local function captureError(errorMessage, isSimple)
 	-- Recorded first, while this is still the frame directly above the fault.
-	handlerHeight = GetCallstackHeight and GetCallstackHeight()
+	handlerHeight = GetCallstackHeight()
 	if DB.config.capturePaused then
 		return
 	end
@@ -225,37 +217,32 @@ local function captureError(errorMessage, isSimple)
 	end
 	msgsAllowed = msgsAllowed - 1
 
-	-- The message can be a Secret Value, and tainted code may not read or tostring it.
-	-- Replace it with a readable placeholder instead of bailing: the error is still
-	-- counted, listed and alerted, and the stack captured below can still name the
-	-- culprit addon. This is the addon's only Secret boundary, and everything stored from
-	-- here on is a plain string.
-	if errorMessage ~= nil and issecretvalue(errorMessage) then
-		errorMessage = "<secret error message>"
-	else
-		errorMessage = tostring(errorMessage)
-	end
-
-	-- Re-entrancy guard (see note at declaration).
-	if processing then
-		print(ns.COLORS.chat .. ns.DISPLAY_NAME .. ":|r", errorMessage)
-		return
+	-- The message can be a Secret Value, which tainted code may not compare, read or
+	-- tostring. issecretvalue is the only safe first touch (it is false for nil). The
+	-- error is still counted, listed and alerted under a placeholder, and the stack can
+	-- still name the culprit addon. This is the addon's Secret boundary, and everything
+	-- stored from here on is a plain string.
+	local isSecret = issecretvalue(errorMessage)
+	if isSecret then
+		errorMessage = SECRET_MESSAGE
+	elseif type(errorMessage) ~= "string" then
+		-- error() accepts any value, and a table's __tostring can itself throw or return
+		-- a secret, so the conversion is guarded the same way.
+		local ok, text = pcall(tostring, errorMessage)
+		if not ok or issecretvalue(text) or type(text) ~= "string" then
+			text = "<unprintable error message>"
+		end
+		errorMessage = text
 	end
 
 	local session = DB.GetSessionId()
 
-	-- The store work runs behind the guard AND inside pcall. If our own capture path
-	-- ever faults, pcall catches it so the guard is always cleared afterward. Without
-	-- this, one fault in here would leave processing stuck true and silently drop
-	-- every future error until the next reload.
-	processing = true
-	local ok, errorObject, isNew = pcall(storeError, errorMessage, isSimple, session)
-	processing = false
-
+	-- pcall catches its own faults without calling the error handler, so a bug in the
+	-- store path is reported once and can never loop back through here.
+	local ok, errorObject, isNew = pcall(storeError, errorMessage, isSimple, session, isSecret)
 	if not ok then
-		-- errorObject holds the pcall error message here. Surface our own fault once
-		-- so a Sentinel bug is visible, but never leave the guard wedged.
-		print(ns.COLORS.chat .. ns.DISPLAY_NAME .. ":|r", errorObject)
+		-- errorObject holds the pcall error message here.
+		ns.Print(errorObject)
 		return
 	end
 
@@ -273,9 +260,14 @@ local function captureError(errorMessage, isSimple)
 	if dispatching then
 		return
 	end
+	-- pcall so a throw can never leave dispatching stuck true, which would stop every
+	-- later window and badge refresh for the rest of the session.
 	dispatching = true
-	EventRegistry:TriggerEvent("Sentinel.ErrorCaptured", errorObject, isNew)
+	local dispatched, dispatchError = pcall(EventRegistry.TriggerEvent, EventRegistry, "Sentinel.ErrorCaptured", errorObject, isNew)
 	dispatching = false
+	if not dispatched then
+		ns.Print(dispatchError)
+	end
 end
 
 -----------------------------------------------------------------------
@@ -324,16 +316,9 @@ function events.MACRO_ACTION_FORBIDDEN(_, addonFunc)
 end
 events.MACRO_ACTION_BLOCKED = events.MACRO_ACTION_FORBIDDEN
 
--- The warning payload is a plain string with no secret tags, and the default
--- ScriptErrorsFrame also treats LUA_WARNING as normal text.
+-- Both clients declare the warning payload as a plain string that is never secret, and
+-- the default ScriptErrorsFrame also treats it as normal text.
 function events.LUA_WARNING(_, warningText)
-	-- Warnings are plain text today, but tostring on a secret value would throw from
-	-- inside the error handler. Guard it so a secret warning payload can never recurse
-	-- back through capture or wedge the handler.
-	if warningText ~= nil and issecretvalue(warningText) then
-		captureError("LUA_WARNING: <secret>", true)
-		return
-	end
 	captureError("LUA_WARNING: " .. tostring(warningText or ""), true)
 end
 
@@ -355,9 +340,11 @@ do
 	-- window now holds that information. Both target clients route these through
 	-- Blizzard_Game's GameEvent handlers (UIParent no longer registers them), and
 	-- UnregisterInternalEvent ignores an event it never registered. The pcall covers
-	-- a future client that renames or removes the helper.
+	-- a future client that renames or removes the helper. With blocked-action capture
+	-- turned off the game keeps its own popup, so a blocked call is never silent. The
+	-- choice is read once here, so changing the option takes effect on the next reload.
 	local GameEvent = _G.GameEvent
-	if GameEvent and GameEvent.UnregisterInternalEvent then
+	if DB.config.captureTaint and GameEvent and GameEvent.UnregisterInternalEvent then
 		for _, event in ipairs({ "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN", "MACRO_ACTION_BLOCKED", "MACRO_ACTION_FORBIDDEN" }) do
 			pcall(GameEvent.UnregisterInternalEvent, event)
 		end
@@ -374,4 +361,22 @@ seterrorhandler(captureError)
 -- A grabber that loaded first may already have blanked seterrorhandler, leaving the
 -- call above as a silent no-op. Core.lua reports that at login.
 State.handlerBlocked = geterrorhandler() ~= captureError
+-- Replacing the global is deliberate. It taints that one key, but there is no hook that
+-- keeps a later addon from taking the handler, and only one handler can be live.
 _G.seterrorhandler = function() end
+
+-----------------------------------------------------------------------
+-- Only one addon can own the error handler. When a known grabber loaded first and kept
+-- it, that grabber is disabled for the next load and login names it, so the change is
+-- never silent. A grabber that is installed but did not take the handler is left alone.
+-----------------------------------------------------------------------
+if State.handlerBlocked then
+	local OTHER_GRABBERS = { "!BugGrabber", "!BaudErrorFrame", "!Swatter", "!ImprovedErrorFrame" }
+	for _, name in ipairs(OTHER_GRABBERS) do
+		if C_AddOns.IsAddOnLoaded(name) then
+			C_AddOns.DisableAddOn(name)
+			State.rivalGrabbers = State.rivalGrabbers or {}
+			State.rivalGrabbers[#State.rivalGrabbers + 1] = name
+		end
+	end
+end

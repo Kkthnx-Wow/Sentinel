@@ -153,7 +153,7 @@ local BUTTON_TEXT_PADDING = 24
 -- past its art. The width given at creation is the minimum.
 function W.SetButtonText(b, text)
 	b:SetText(text)
-	b:SetWidth(math.max(b.sentinelMinWidth, b:GetFontString():GetStringWidth() + BUTTON_TEXT_PADDING))
+	b:SetWidth(math_max(b.sentinelMinWidth, b:GetFontString():GetStringWidth() + BUTTON_TEXT_PADDING))
 end
 
 function W.CreateButton(parent, text, width)

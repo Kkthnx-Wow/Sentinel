@@ -10,8 +10,8 @@ local _, ns = ...
 local Format = ns.Format
 local L = ns.L
 
--- Bare-name upvalue alias (optimization section 3). Skips the string metatable
--- __index lookup that c:byte() does on every matched byte.
+-- Bare-name upvalue alias. Skips the string metatable __index lookup that c:byte()
+-- does on every matched byte.
 local strbyte = string.byte
 local math_max = math.max
 
@@ -176,6 +176,15 @@ local function plainify(s)
 	s = s:gsub("|H.-|h(.-)|h", "%1")
 	s = stripColorCodes(s)
 	return (s:gsub("|", "||"))
+end
+
+-- Received reports are rendered like local errors, which let colour codes and links
+-- through. Links keep their visible text, colour codes go, and a pipe left in front of
+-- one of the letters the renderer would honour is dropped, so peer text stays inert.
+function Format.StripMarkup(s)
+	s = s:gsub("|H.-|h(.-)|h", "%1")
+	s = stripColorCodes(s)
+	return (s:gsub("|([chHr])", "%1"))
 end
 
 -- Drop the "Interface/AddOns/" boilerplate that every addon path carries. The user
@@ -604,6 +613,31 @@ function Format.PlainError(err)
 	return table.concat(parts, "\n")
 end
 
+-- Client and addon context for an exported report. Most bug reports stall on "which
+-- version of what", so Export ends with the client build, the locale and every loaded
+-- addon with its version, read at export time. Labels stay English like "Locals".
+function Format.EnvironmentReport()
+	local version, build, _, toc = GetBuildInfo()
+	local loaded = {}
+	for i = 1, C_AddOns.GetNumAddOns() do
+		local name = C_AddOns.GetAddOnInfo(i)
+		if name and C_AddOns.IsAddOnLoaded(name) then
+			local addonVersion = C_AddOns.GetAddOnMetadata(name, "Version")
+			if addonVersion and addonVersion ~= "" then
+				loaded[#loaded + 1] = name .. " " .. addonVersion
+			else
+				loaded[#loaded + 1] = name
+			end
+		end
+	end
+	table.sort(loaded, function(a, b)
+		return a:lower() < b:lower()
+	end)
+	local client = ("Sentinel %s, WoW %s (build %s, interface %s), %s"):format(ns.VERSION, tostring(version), tostring(build), tostring(toc), GetLocale())
+	local addons = ("Loaded addons (%d): %s"):format(#loaded, table.concat(loaded, ", "))
+	return plainify(EscapeDecimalNonPrintables(client .. "\n" .. addons))
+end
+
 -----------------------------------------------------------------------
 -- Chat hyperlink, a clickable "open this error" (LinkTypes.AddOn via EventRegistry).
 -- Uses the stable err.id, since raw table-pointer identity does not survive /reload.
@@ -613,7 +647,7 @@ function Format.GetChatLink(err)
 	if type(id) ~= "number" then
 		return ""
 	end
-	local display = ("|cff00bfff[Error %d]|r"):format(id)
+	local display = (ns.CHROME.accent.code .. "[Error %d]|r"):format(id)
 	-- |Haddon:sentinel:<id>|h...|h, where the addon link routes through SetItemRef.
 	if LinkUtil and LinkUtil.FormatLink and LinkTypes and LinkTypes.AddOn then
 		return LinkUtil.FormatLink(LinkTypes.AddOn, display, "sentinel", id)

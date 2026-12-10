@@ -65,11 +65,7 @@ function Config.Initialize()
 	layout:AddInitializer(CreateSettingsButtonInitializer(L["Wipe all stored errors"], L["Wipe all stored errors"], ns.UI.ConfirmWipe, L["Permanently delete every stored error from every session."], true))
 
 	if ns.TaintLog.IsAvailable() then
-		layout:AddInitializer(CreateSettingsButtonInitializer(L["Taint log"], L["Taint log"], function()
-			local level = ns.TaintLog.CycleLevel()
-			ns.UI.UpdateTaintLogButton()
-			ns.Print(ns.TaintLog.GetStatusLine(level))
-		end, L["Cycle Blizzard taintLog level (0-4). Output is written to taint.log."], false))
+		layout:AddInitializer(CreateSettingsButtonInitializer(L["Taint log"], L["Taint log"], ns.TaintLog.CycleAndAnnounce, L["Cycle Blizzard taintLog level (0-4). Output is written to taint.log."], false))
 	end
 
 	Settings.RegisterAddOnCategory(category)

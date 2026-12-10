@@ -4,6 +4,44 @@ All notable changes to **Sentinel** are documented here. This project follows
 [Semantic Versioning](https://semver.org/) and the spirit of
 [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+### Added
+
+- **Eye logo.** A watching eye replaces the crystal bug. It is blue at rest, red while
+  the session has errors, and the minimap button lights its rim on hover.
+- **Client and addon context in Export.** An export now ends with the Sentinel and
+  game version, build, interface number, locale and every loaded addon with its
+  version, which is what most bug reports ask for first.
+
+### Changed
+
+- **Other error catchers are only disabled when they took the handler.** Sentinel
+  used to disable every known error catcher at each load without saying so. It now
+  disables one only when it loaded first and kept the error handler, and login names
+  it every time.
+- **Blocked-action popups stay when that capture is off.** With "Capture blocked-action
+  errors" turned off, the game's own popup is no longer hidden, so a blocked call is
+  never silent. The option takes effect on the next reload.
+- **Secret errors are kept apart by where they happened.** Every error with a secret
+  message used to collapse into one row. The placeholder now names the first stack
+  line, so errors from different places get their own rows.
+
+### Fixed
+
+- **Received reports cannot plant links or colours.** Colour codes and hyperlinks in a
+  report from another player are stripped before it is stored, so a peer cannot
+  recolour the window, blank a row or add a clickable link.
+- **Capture cannot stall on an odd error value.** A value whose conversion to text
+  fails is stored as unprintable, and a fault while notifying the window is reported
+  instead of stopping later refreshes.
+- **Chat lines no longer start with a double space** after the Sentinel prefix.
+
+### Removed
+
+- Checks for APIs that both supported clients always ship, the fallback for missing
+  sharing libraries and a re-entry guard that could never run.
+
 ## [1.8.0] - 2026-12-04
 
 ### Added

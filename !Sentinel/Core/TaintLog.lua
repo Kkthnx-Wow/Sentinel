@@ -63,9 +63,6 @@ function TaintLog.GetButtonLabel()
 	return (L["TaintLog: %d"]):format(level)
 end
 
-function TaintLog.GetTooltip()
-	return L["TaintLog button tooltip"]
-end
 
 function TaintLog.GetStatusLine(level)
 	level = level or TaintLog.GetLevel()
@@ -77,4 +74,12 @@ end
 
 function TaintLog.GetLevelName(level)
 	return levelName(level or TaintLog.GetLevel())
+end
+
+-- The slash command, the settings button and the window button all step the level the
+-- same way. The window loads after this file, so its button is looked up at call time.
+function TaintLog.CycleAndAnnounce()
+	local level = TaintLog.CycleLevel()
+	ns.UI.UpdateTaintLogButton()
+	ns.Print(TaintLog.GetStatusLine(level))
 end

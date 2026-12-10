@@ -8,8 +8,8 @@ local DB = ns.DB
 
 local CURRENT_SCHEMA = 1
 
--- Per-account defaults. Re-queryable game data is not stored here (optimization
--- section 10), only user settings and the caught error objects themselves.
+-- Per-account defaults. Re-queryable game data is not stored here, only user settings
+-- and the caught error objects themselves.
 local DEFAULTS = {
 	minimap = true,
 	sound = true,
@@ -27,9 +27,9 @@ ns.DEFAULTS = DEFAULTS
 -- Per-row size cap
 -----------------------------------------------------------------------
 -- Up to MAX_ERRORS rows live in memory and in SavedVariables, so one oversized stack
--- or locals dump must not cost megabytes. The cap matches the sharing limit, so a
--- stored row always fits in a report. Shared with Capture.lua, which loads after this.
-local MAX_BLOCK_BYTES = 8000
+-- or locals dump must not cost megabytes. The cap is ns.MAX_BLOCK_BYTES, the same
+-- limit sharing uses. Shared with Capture.lua, which loads after this.
+local MAX_BLOCK_BYTES = ns.MAX_BLOCK_BYTES
 
 -- Cuts at the last line break inside the cap, which never splits a UTF-8 character and
 -- keeps whole name=value lines. A single huge line falls back to a byte cut that backs
@@ -64,8 +64,7 @@ end
 -- Initialize SavedVariables + start a new session
 -----------------------------------------------------------------------
 local function migrate(sv)
-	-- Future schema migrations key off the sv.version slot right here
-	-- (optimization section 10).
+	-- Future schema migrations key off the sv.version slot right here.
 	sv.version = CURRENT_SCHEMA
 end
 

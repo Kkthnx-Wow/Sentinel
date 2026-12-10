@@ -13,8 +13,11 @@ local GetTime = ns.G.GetTime
 local time = ns.G.time
 local floor = math.floor
 
-local AceComm = LibStub and LibStub("AceComm-3.0", true)
-local AceSerializer = LibStub and LibStub("AceSerializer-3.0", true)
+local Format = ns.Format
+
+-- Both libraries ship embedded in Libs and load before this file.
+local AceComm = LibStub("AceComm-3.0")
+local AceSerializer = LibStub("AceSerializer-3.0")
 
 -- Addon messages are refused inside instances on Midnight and during the client's chat
 -- messaging lockdown. Checked live, so the lockdown API is read at call time.
@@ -23,23 +26,9 @@ local function sendBlocked()
 	if chatInfo and chatInfo.InChatMessagingLockdown and chatInfo.InChatMessagingLockdown() then
 		return true
 	end
-	return ns.G.IsInInstance() and true or false
+	return (ns.G.IsInInstance())
 end
 
--- If the libs failed to load, sharing is simply unavailable (Export still works).
-function Comm.IsAvailable()
-	return AceComm ~= nil and AceSerializer ~= nil
-end
-
-if not Comm.IsAvailable() then
-	function Comm.SendError()
-		ns.Print(L["Sharing is unavailable (missing libraries). Use Export instead."])
-	end
-	function Comm.SendSession()
-		ns.Print(L["Sharing is unavailable (missing libraries). Use Export instead."])
-	end
-	return
-end
 
 -- Private transport object so we don't expose Ace methods on our public table.
 local transport = {}
@@ -54,7 +43,7 @@ local COMM_VERSION = 1
 local MAX_PAYLOAD = 64 * 1024
 local MAX_ERRORS_PER_MESSAGE = 50
 local MAX_MSG_LEN = 2000
-local MAX_BLOCK_LEN = 8000
+local MAX_BLOCK_LEN = ns.MAX_BLOCK_BYTES
 local MAX_COUNTER = ns.MAX_COUNTER
 local RECV_NOTICE_THROTTLE = 5
 local RECV_RATE_WINDOW = 60
@@ -296,12 +285,20 @@ local function findReceived(message, sender)
 	end
 end
 
+-- A peer's text is displayed with the same renderer as local errors, which keeps colour
+-- codes and hyperlinks. Received text is stripped of both, so a report can never recolour
+-- the window, blank a row with an unclosed link or plant a clickable link.
+local function receivedText(s, max)
+	s = clip(s, max)
+	return s and Format.StripMarkup(s)
+end
+
 -- Stores or merges one wire entry. Returns true when it changed the list.
 local function acceptEntry(e, sender, session)
 	if type(e) ~= "table" then
 		return false
 	end
-	local msg = clip(e.message, MAX_MSG_LEN)
+	local msg = receivedText(e.message, MAX_MSG_LEN)
 	if not msg then
 		return false
 	end
@@ -338,9 +335,9 @@ local function acceptEntry(e, sender, session)
 	end
 	DB.Store({
 		message = msg,
-		stack = clip(e.stack, MAX_BLOCK_LEN),
-		locals = clip(e.locals, MAX_BLOCK_LEN),
-		counter = floor(counter),
+		stack = receivedText(e.stack, MAX_BLOCK_LEN),
+		locals = receivedText(e.locals, MAX_BLOCK_LEN),
+		counter = counter,
 		time = time(),
 		session = session,
 		source = sender,
@@ -353,8 +350,9 @@ local function onComm(prefix, message, _, sender)
 	if prefix ~= ns.PREFIX then
 		return
 	end
-	-- An anonymous, non-string, or secret sender cannot be attributed, deduped, or written
-	-- to SavedVariables safely, so drop the whole message before touching it.
+	-- An anonymous or non-string sender cannot be attributed, deduped, or written to
+	-- SavedVariables safely, so drop the whole message before touching it. Neither client
+	-- marks CHAT_MSG_ADDON payloads as secret.
 	if type(sender) ~= "string" or sender == "" then
 		return
 	end

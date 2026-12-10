@@ -204,9 +204,7 @@ local function freshUI()
 	local ns = {}
 	T.loadBase(ns)
 	T.load(ns, "Core/Format.lua")
-	ns.Comm.IsAvailable = function()
-		return false
-	end
+
 	T.load(ns, "Core/TaintLog.lua")
 	T.load(ns, "Core/MediaData.lua")
 	T.load(ns, "UI/Widgets.lua")

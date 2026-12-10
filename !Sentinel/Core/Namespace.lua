@@ -36,17 +36,21 @@ ns.PREFIX = "Sentinel" -- addon comm prefix
 -- Retail and Forever both expose metadata only through C_AddOns.
 ns.VERSION = C_AddOns.GetAddOnMetadata(addonName, "Version") or ""
 -- Bundled media, so the icons never depend on built-in paths, atlases or fileIDs that
--- can move between patches. ICON is the bug logo in blue at rest and ICON_ALERT the
--- same bug in red while the session has errors (converted by tools/gen_media.py).
+-- can move between patches. ICON is the watching eye in blue at rest and ICON_ALERT the
+-- same eye in red while the session has errors.
 ns.MEDIA = "Interface\\AddOns\\" .. addonName .. "\\Media\\"
 ns.ICON = ns.MEDIA .. "Logo.tga"
 ns.ICON_ALERT = ns.MEDIA .. "Logo-Alert.tga"
--- White glow laid over the icon while the mouse is on the minimap button.
+-- Soft rim light laid over the icon while the mouse is on the minimap button.
 ns.ICON_HOVER = ns.MEDIA .. "Logo-Hover.tga"
 
 -- Keep at most this many stored errors. Beyond this the oldest are dropped so the
--- SavedVariables file never balloons (see optimization guide section 10).
+-- SavedVariables file never balloons.
 ns.MAX_ERRORS = 1000
+
+-- Byte cap for one stored stack or locals block, and for the same block in a shared
+-- report, so a stored row always fits in what a peer accepts.
+ns.MAX_BLOCK_BYTES = 8000
 
 -- Highest repeat count one error can reach, for local captures, received reports and
 -- rows loaded from SavedVariables alike, so a long-lived spammy error stays bounded.
@@ -55,10 +59,6 @@ ns.MAX_COUNTER = 99999
 -- If errors arrive faster than this per second, capture pauses to protect the
 -- frame rate, since addon CPU time competes with rendering.
 ns.ERRORS_PER_SEC_BEFORE_THROTTLE = 10
-
-ns.COLORS = {
-	chat = "|cff00bfff", -- Sentinel brand color, electric blue, matches the title counter and syntax
-}
 
 -- Flat, modern dark theme (RGBA 0-1). The window fill is Material Dark (#121212) and
 -- nested panes use Charcoal (#1A1A1A) so they layer cleanly, edged in Deep Cyan-Gray.
@@ -70,8 +70,8 @@ ns.THEME = {
 
 -- Syntax-highlighting palette (cyan and silver, tuned for the #121212 pane).
 -- Each entry caches the final color-code prefix in `.code`, which avoids
--- ColorMixin:GenerateHexColor() work during row and detail formatting
--- (optimization section 3), while still exposing GetRGB() for widget base colors.
+-- ColorMixin:GenerateHexColor() work during row and detail formatting, while still
+-- exposing GetRGB() for widget base colors.
 -- The 0-1 channels are read from the same hex string, so the two never disagree.
 local function makeSyntaxColor(hex)
 	local r = tonumber(hex:sub(3, 4), 16) / 255
@@ -115,16 +115,14 @@ ns.CHROME = {
 }
 
 -----------------------------------------------------------------------
--- Cached globals used in hot paths (optimization section 3).
+-- Cached globals used in hot paths.
 -- Each consumer file aliases these to file-scope locals at load time.
 -----------------------------------------------------------------------
 ns.G = {
-	-- The one Secret Value primitive the addon needs. Midnight wraps values tainted code
+	-- The one Secret Value primitive the addon needs. Retail wraps values tainted code
 	-- may not read, and the capture boundary uses this to turn them into plain text
-	-- before they are stored. Older clients get the always-false fallback.
-	issecretvalue = _G.issecretvalue or function()
-		return false
-	end,
+	-- before they are stored. Retail and Forever both ship it.
+	issecretvalue = issecretvalue,
 	GetTime = GetTime,
 	time = time,
 	IsInInstance = IsInInstance,
@@ -133,13 +131,15 @@ ns.G = {
 -----------------------------------------------------------------------
 -- Lightweight chat printer
 -----------------------------------------------------------------------
-local prefix = ns.COLORS.chat .. ns.DISPLAY_NAME .. ":|r "
+-- print joins its arguments with a space, so the prefix carries none of its own.
+local prefix = ns.CHROME.accent.code .. ns.DISPLAY_NAME .. ":|r"
+
 function ns.Print(...)
 	print(prefix, ...)
 end
 
 -----------------------------------------------------------------------
--- Public API table, the single intentional global (optimization section 2).
+-- Public API table, the single intentional global.
 -- Other addons and displays can read the `Sentinel` global but cannot overwrite it.
 -----------------------------------------------------------------------
 ns.API = {}

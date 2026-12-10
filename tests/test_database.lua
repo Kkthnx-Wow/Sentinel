@@ -93,7 +93,7 @@ T.case("rows saved before the size cap are trimmed at load without splitting UTF
 	local accent = string.char(0xC3, 0xA9) -- e with acute, two bytes
 	local ns = freshDB({ errors = { { message = "old", session = 1, locals = accent:rep(6000) } }, session = 1 })
 	local locals = ns.DB.errors[1].locals
-	assert(#locals <= 8004, "capped: " .. #locals)
+	assert(#locals <= ns.MAX_BLOCK_BYTES + 4, "capped: " .. #locals)
 	local body = locals:sub(1, -5)
 	eq(#body % 2, 0, "no half character left at the cut")
 	eq(locals:sub(-4), "\n...", "marker")

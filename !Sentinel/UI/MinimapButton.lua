@@ -150,12 +150,8 @@ ns.UI.UpdateMinimapCount = updateCount
 local TOOLTIP_MAX_ROWS = 8
 
 local function onTooltip(self)
-	-- Skip in instance combat, where tooltip APIs can trip secret or taint noise.
-	if InCombatLockdown() then
-		local _, instanceType = IsInInstance()
-		if instanceType == "raid" or instanceType == "party" or instanceType == "pvp" or instanceType == "arena" then
-			return
-		end
+	if UI.ShouldSuppressTooltip() then
+		return
 	end
 	GameTooltip:SetOwner(self, "ANCHOR_LEFT")
 	GameTooltip:AddLine(ns.DISPLAY_NAME, ns.CHROME.accent:GetRGB())
@@ -170,7 +166,7 @@ local function onTooltip(self)
 			GameTooltip:AddLine(L["No errors this session. %d stored under All bugs."]:format(stored), MUTED_R, MUTED_G, MUTED_B, true)
 		end
 	else
-		local shown = math.min(n, TOOLTIP_MAX_ROWS)
+		local shown = math_min(n, TOOLTIP_MAX_ROWS)
 		for i = n, n - shown + 1, -1 do
 			local e = errs[i]
 			GameTooltip:AddLine(("%dx %s"):format(e.counter or 1, ns.Format.ShortMessage(e)), LABEL_R, LABEL_G, LABEL_B, true)
@@ -236,9 +232,9 @@ local function Build()
 	button.icon:SetSize(20, 20)
 	button.icon:SetPoint("TOPLEFT", 7, -6)
 
-	-- The HIGHLIGHT layer shows only while the mouse is over the button. The glow is an
-	-- outline traced around the bug, so additive blending lights the edges and leaves
-	-- the body its own colour.
+	-- The HIGHLIGHT layer shows only while the mouse is over the button. The hover art is
+	-- bright at the rim and darker in the middle, so additive blending lights the ring
+	-- more than the eye.
 	local hover = button:CreateTexture(nil, "HIGHLIGHT")
 	hover:SetTexture(ns.ICON_HOVER)
 	hover:SetAllPoints(button.icon)

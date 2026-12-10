@@ -58,6 +58,18 @@ T.case("a session of large errors is split so no message passes the receiver cap
 	eq(total, 50, "every error delivered")
 end)
 
+T.case("a received report cannot plant links or colour codes", function()
+	local ns, _, _, serializer = freshComm()
+	local wire = serializer:Serialize({ v = 1, errors = {
+		{ message = "|cffff0000red|r |Hurl:evil|h[click me]|h |Hunclosed", stack = "a |r b", locals = "x = |cnRED_FONT_COLOR:y|r" },
+	} })
+	ns.Comm._onComm("Sentinel", wire, "WHISPER", "Peer-Realm")
+	local e = ns.DB.errors[#ns.DB.errors]
+	eq(e.message, "red [click me] Hunclosed", "message")
+	eq(e.stack, "a  b", "stack")
+	eq(e.locals, "x = y", "locals")
+end)
+
 T.case("an oversized session sends the newest errors", function()
 	local ns, _, sent, serializer = freshComm()
 	local sid = ns.DB.GetSessionId()
